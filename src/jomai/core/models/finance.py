@@ -1,6 +1,8 @@
 """Motor 3 — Finanzas personales y reportes PDF."""
 
 import uuid
+from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 
 from pydantic import AwareDatetime, Field
@@ -40,6 +42,24 @@ class ExpenseCategory(StrEnum):
     OTHER = "other"
 
 
+class RateSource(StrEnum):
+    """Fuente de la tasa de cambio usada para convertir a la moneda del reporte."""
+
+    BCV = "bcv"  # oficial (USD y EUR)
+    BINANCE_P2P = "binance_p2p"  # USDT/VES
+    PARALLEL = "parallel"  # dólar paralelo
+
+
+class ExchangeRate(JomModel):
+    """Tasa de una fuente en una fecha: ``rate`` VES por 1 unidad de ``base_currency``."""
+
+    source: RateSource
+    base_currency: CurrencyCode = Field(description="USD, EUR o USDT.")
+    quote_currency: CurrencyCode = "VES"
+    rate: Decimal = Field(gt=0)
+    effective_date: date
+
+
 class Transaction(UserOwned):
     occurred_at: AwareDatetime
     amount: Money = Field(description="Siempre positivo; el sentido lo da 'direction'.")
@@ -76,6 +96,9 @@ class ReportRequest(UserOwned):
         default=3, ge=1, le=24, description="Solo para MONTHLY_COMPARISON."
     )
     currency: CurrencyCode = "USD"
+    rate_source: RateSource | None = Field(
+        default=None, description="None ⇒ la tasa preferida del usuario."
+    )
     include_charts: bool = True
 
 
@@ -95,6 +118,7 @@ class MonthlySummary(JomModel):
     total_expenses: Money
     by_category: list[CategoryTotal] = Field(default_factory=list)
     by_nature: dict[ExpenseNature, Money] = Field(default_factory=dict)
+    rate_source: RateSource | None = None
 
 
 class GeneratedReport(UserOwned):

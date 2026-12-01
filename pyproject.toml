@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "pypdf>=4"]
 # Se activarán en pasos posteriores:
 api = ["fastapi>=0.111", "uvicorn[standard]>=0.30"]
 storage = ["sqlalchemy>=2.0", "psycopg[binary]>=3.1"]

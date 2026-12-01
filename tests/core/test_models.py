@@ -187,3 +187,23 @@ def test_disconnect_preferences_default_off():
                 disconnect={"daytime_social_block_on_severe_deficit": True})
     assert User.model_validate_json(user.model_dump_json()) == user
     assert user.disconnect.daytime_social_block_on_severe_deficit is True
+
+
+def test_exchange_rate_models():
+    from jomai.core.models import ExchangeRate, RateSource, ReportRequest, ReportType
+
+    user = f.make_user()
+    assert user.regional.preferred_rate_source == RateSource.BCV
+    rate = ExchangeRate(source=RateSource.PARALLEL, base_currency="USD", rate=Decimal("273"),
+                        effective_date=date(2026, 11, 1))
+    assert rate.quote_currency == "VES"
+    assert ExchangeRate.model_validate_json(rate.model_dump_json()) == rate
+    with pytest.raises(ValidationError):
+        ExchangeRate(source=RateSource.BCV, base_currency="USD", rate=Decimal("0"),
+                     effective_date=date(2026, 11, 1))
+    request = ReportRequest(user_id=user.id, report_type=ReportType.EXECUTIVE, period="2026-11")
+    assert request.rate_source is None
+
+    assert len(f.make_exchange_rates()) == 24
+    assert len(f.make_finance_history(user)) == 27
+    assert len(f.make_budgets(user)) == 4

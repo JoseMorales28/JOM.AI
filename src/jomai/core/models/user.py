@@ -17,6 +17,7 @@ from .base import (
     Weekday,
     utcnow,
 )
+from .finance import RateSource
 
 
 class Chronotype(StrEnum):
@@ -35,6 +36,7 @@ class RegionalSettings(JomModel):
     country_code: CountryCode = "VE"
     locale: str = "es-VE"
     currency: CurrencyCode = "USD"
+    preferred_rate_source: RateSource = RateSource.BCV
 
 
 class SleepPreferences(JomModel):
