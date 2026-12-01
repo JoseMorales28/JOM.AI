@@ -53,6 +53,16 @@ class WorkSchedule(JomModel):
     workdays: list[Weekday] = Field(default_factory=lambda: [0, 1, 2, 3, 4])
 
 
+class DisconnectPreferences(JomModel):
+    """Preferencias de desconexión digital (Motor 2)."""
+
+    daytime_social_block_on_severe_deficit: bool = Field(
+        default=False,
+        description="Opción B: ante déficit severo de sueño, bloquear también las redes "
+        "sociales durante el día.",
+    )
+
+
 class User(Entity):
     """Perfil del usuario: el contexto raíz que comparten todos los motores."""
 
@@ -61,6 +71,7 @@ class User(Entity):
     regional: RegionalSettings = Field(default_factory=RegionalSettings)
     sleep: SleepPreferences = Field(default_factory=SleepPreferences)
     work: WorkSchedule = Field(default_factory=WorkSchedule)
+    disconnect: DisconnectPreferences = Field(default_factory=DisconnectPreferences)
     peak_energy_hours: list[int] = Field(
         default_factory=lambda: [9, 10, 11],
         description="Horas locales (0-23) en que el usuario rinde mejor.",

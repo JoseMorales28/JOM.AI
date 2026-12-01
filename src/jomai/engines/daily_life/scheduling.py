@@ -33,6 +33,7 @@ from jomai.core.models import (
     UnscheduledTask,
 )
 
+from .._common import make_signal, stable_id
 from .prioritization import prioritize_tasks
 
 Interval = tuple[datetime, datetime]
@@ -54,9 +55,6 @@ SEVERITY_RISK_HIGH = 0.7
 REASON_NO_GAP = "no hay hueco suficiente"
 REASON_AFTER_DEADLINE = "no cabe antes de la fecha límite"
 REASON_DAY_OVER = "el día ya terminó"
-
-ID_NAMESPACE = uuid.UUID("6b1f3c2e-7d4a-4e0b-9a51-2f6c8d0e1a37")
-"""Espacio para ids deterministas (uuid5): mismas entradas → mismos ids."""
 
 
 # ---------------------------------------------------------------------------
@@ -170,10 +168,6 @@ class _Slot:
         return self.event.is_flexible and not self.event.is_critical and self.start >= now
 
 
-def _stable_id(*parts: object) -> uuid.UUID:
-    return uuid.uuid5(ID_NAMESPACE, "|".join(str(p) for p in parts))
-
-
 def _signal(
     ctx: DailyContext,
     kind: SignalType,
@@ -181,9 +175,7 @@ def _signal(
     ids: list[uuid.UUID],
     payload: dict[str, Any],
 ) -> Signal:
-    return Signal(id=_stable_id(kind, *ids, ctx.now.isoformat()), user_id=ctx.user.id,
-                  source=EngineName.DAILY_LIFE, type=kind, severity=severity,
-                  emitted_at=ctx.now, related_entity_ids=ids, payload=payload)
+    return make_signal(ctx, EngineName.DAILY_LIFE, kind, severity, ids, payload)
 
 
 def _find_event_slot(slot: _Slot, others: list[_Slot], window: TimeRange | None) -> Interval | None:
@@ -244,7 +236,7 @@ def _resolve_events(
                 continue
             mover.start, mover.end = new
             mover.proposal = RescheduleProposal(
-                id=_stable_id(mover.event.id, new[0].isoformat()),
+                id=stable_id(mover.event.id, new[0].isoformat()),
                 event_id=mover.event.id,
                 original=mover.event.time_range,
                 proposed=TimeRange(start=new[0], end=new[1]),
