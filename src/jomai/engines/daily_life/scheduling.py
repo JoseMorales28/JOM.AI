@@ -6,12 +6,18 @@
    nacen en ``PENDING`` y emiten ``SCHEDULE_CONFLICT``.
 4. Tareas priorizadas colocadas en los huecos libres.
 
+Toda la aritmética de intervalos se hace en UTC (tiempo real): sumar o comparar dos
+``datetime`` con el mismo ``ZoneInfo`` opera en hora de pared, lo que en zonas con
+cambio de horario alarga o acorta los bloques y rompe las comparaciones de huecos.
+Las horas locales (despertar, dormir, horario laboral, horas pico) se convierten a UTC
+al entrar y los resultados se devuelven en hora local del usuario.
+
 Ver ``docs/superpowers/specs/2026-12-01-motor1-vida-diaria-design.md`` §6.2.
 """
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -37,7 +43,7 @@ from .._common import make_signal, stable_id
 from .prioritization import prioritize_tasks
 
 Interval = tuple[datetime, datetime]
-"""Intervalo semiabierto ``[inicio, fin)``."""
+"""Intervalo semiabierto ``[inicio, fin)``, siempre en UTC."""
 
 ROUND_MINUTES = 5
 
@@ -66,22 +72,48 @@ def _tz(ctx: DailyContext) -> ZoneInfo:
     return ZoneInfo(ctx.user.regional.timezone)
 
 
+def _utc(moment: datetime) -> datetime:
+    return moment.astimezone(UTC)
+
+
+def _local(moment: datetime, tz: ZoneInfo) -> datetime:
+    """Instante en hora local del usuario, con su desfase fijo.
+
+    Se usa un desfase fijo y no el ``ZoneInfo``: Python compara en hora de pared dos
+    ``datetime`` con el mismo ``ZoneInfo``, y en la hora repetida del cambio de horario
+    un bloque 01:30 EDT → 01:15 EST parecería terminar antes de empezar.
+    """
+    local = moment.astimezone(tz)
+    return local.replace(tzinfo=timezone(local.utcoffset()))
+
+
+def _local_range(interval: Interval, tz: ZoneInfo) -> TimeRange:
+    return TimeRange(start=_local(interval[0], tz), end=_local(interval[1], tz))
+
+
 def _at(day: date, moment: time, tz: ZoneInfo) -> datetime:
-    return datetime.combine(day, moment, tzinfo=tz)
+    """Hora de pared ``moment`` del día local ``day``, como instante UTC.
+
+    Si la hora se repite (fin del DST) se toma la primera aparición; si no existe
+    (inicio del DST) se interpreta con el desfase anterior al salto.
+    """
+    return _utc(datetime.combine(day, moment, tzinfo=tz))
 
 
 def _ceil_minutes(moment: datetime, step: int = ROUND_MINUTES) -> datetime:
+    """Redondea hacia arriba un instante UTC (los desfases reales son múltiplos de 5 min)."""
     floored = moment.replace(second=0, microsecond=0)
     floored -= timedelta(minutes=floored.minute % step)
     return floored if floored == moment else floored + timedelta(minutes=step)
 
 
 def _local_span(day: date, start: time, end: time, tz: ZoneInfo) -> Interval:
-    """Ventana diaria en hora local; si ``end <= start`` termina al día siguiente."""
+    """Ventana diaria definida en hora local (en UTC); si ``end <= start`` termina al día
+    siguiente, a esa misma hora de reloj."""
     begin = _at(day, start, tz)
     finish = _at(day, end, tz)
     if finish <= begin:
-        finish += timedelta(days=1)
+        finish = _at(day + timedelta(days=1), end, tz)
     return begin, finish
 
 
@@ -125,20 +157,26 @@ def _full_window(ctx: DailyContext) -> Interval:
     return _local_span(ctx.today, sleep.target_wake_time, sleep.target_bedtime, _tz(ctx))
 
 
+def _open_window(ctx: DailyContext) -> Interval | None:
+    start, end = _full_window(ctx)
+    now = _utc(ctx.now)
+    if now >= end:
+        return None
+    if now > start:
+        start = _ceil_minutes(now)
+    if start >= end:
+        return None
+    return start, end
+
+
 def day_window(ctx: DailyContext) -> TimeRange | None:
     """Tramo del día aún disponible para planificar, o ``None`` si el día ya terminó.
 
     Va de la hora de despertar a la de dormir; si ``ctx.now`` cae dentro, empieza en
-    ``now`` redondeado hacia arriba a múltiplos de 5 minutos.
+    ``now`` redondeado hacia arriba a múltiplos de 5 minutos. Se devuelve en hora local.
     """
-    start, end = _full_window(ctx)
-    if ctx.now >= end:
-        return None
-    if ctx.now > start:
-        start = _ceil_minutes(ctx.now.astimezone(_tz(ctx)))
-    if start >= end:
-        return None
-    return TimeRange(start=start, end=end)
+    window = _open_window(ctx)
+    return _local_range(window, _tz(ctx)) if window else None
 
 
 # ---------------------------------------------------------------------------
@@ -148,7 +186,7 @@ def day_window(ctx: DailyContext) -> TimeRange | None:
 
 @dataclass
 class _Slot:
-    """Posición (actual o propuesta) de un evento dentro del plan."""
+    """Posición (actual o propuesta) de un evento dentro del plan (instantes en UTC)."""
 
     event: CalendarEvent
     start: datetime
@@ -178,15 +216,15 @@ def _signal(
     return make_signal(ctx, EngineName.DAILY_LIFE, kind, severity, ids, payload)
 
 
-def _find_event_slot(slot: _Slot, others: list[_Slot], window: TimeRange | None) -> Interval | None:
+def _find_event_slot(slot: _Slot, others: list[_Slot], window: Interval | None) -> Interval | None:
     """Primer hueco (duración + márgenes) en o después del inicio original; si no hay,
     el primero del día."""
     if window is None:
         return None
     duration = slot.end - slot.start
-    gaps = _subtract([(window.start, window.end)], [o.occupancy for o in others])
-    original_start = slot.event.time_range.start
-    for not_before in (original_start, window.start):
+    gaps = _subtract([window], [o.occupancy for o in others])
+    original_start = _utc(slot.event.time_range.start)
+    for not_before in (original_start, window[0]):
         for gap_start, gap_end in gaps:
             start = max(gap_start + slot.buffer, not_before)
             if start + duration + slot.buffer <= gap_end:
@@ -195,24 +233,26 @@ def _find_event_slot(slot: _Slot, others: list[_Slot], window: TimeRange | None)
 
 
 def _resolve_events(
-    ctx: DailyContext, events: list[CalendarEvent], window: TimeRange | None
+    ctx: DailyContext, events: list[CalendarEvent], window: Interval | None
 ) -> tuple[list[_Slot], list[Signal]]:
     full = _full_window(ctx)
-    todays = [e for e in events if _overlaps((e.time_range.start, e.time_range.end), full)]
-    todays.sort(key=lambda e: (e.time_range.start, e.title, str(e.id)))
-    slots = [_Slot(e, e.time_range.start, e.time_range.end) for e in todays]
+    now = _utc(ctx.now)
+    tz = _tz(ctx)
+    slots = [_Slot(e, _utc(e.time_range.start), _utc(e.time_range.end)) for e in events]
+    slots = [s for s in slots if _overlaps((s.start, s.end), full)]
+    slots.sort(key=lambda s: (s.start, s.event.title, str(s.event.id)))
     signals: list[Signal] = []
 
     for i, current in enumerate(slots):
         for earlier in slots[:i]:
             if not _overlaps(current.occupancy, earlier.occupancy):
                 continue
-            if current.end <= ctx.now and earlier.end <= ctx.now:
+            if current.end <= now and earlier.end <= now:
                 continue  # conflicto ya pasado: nada que proponer ni avisar
             # Se mueve el movible; si ambos lo son, el que empieza más tarde (current).
             mover = (
-                current if current.movable(ctx.now)
-                else earlier if earlier.movable(ctx.now)
+                current if current.movable(now)
+                else earlier if earlier.movable(now)
                 else None
             )
             other = earlier if mover is current else current
@@ -235,18 +275,19 @@ def _resolve_events(
                 ))
                 continue
             mover.start, mover.end = new
+            proposed = _local_range(new, tz)
             mover.proposal = RescheduleProposal(
-                id=stable_id(mover.event.id, new[0].isoformat()),
+                id=stable_id(mover.event.id, proposed.start.isoformat()),
                 event_id=mover.event.id,
                 original=mover.event.time_range,
-                proposed=TimeRange(start=new[0], end=new[1]),
+                proposed=proposed,
                 reason=f"Se solapa con «{other.event.title}».",
             )
             signals.append(_signal(
                 ctx, SignalType.SCHEDULE_CONFLICT, SEVERITY_PROPOSAL, ids,
                 {"proposal_id": str(mover.proposal.id), "event": mover.event.title,
                  "conflicts_with": other.event.title,
-                 "proposed_start": new[0].isoformat()},
+                 "proposed_start": proposed.start.isoformat()},
             ))
     return slots, signals
 
@@ -283,11 +324,12 @@ def _candidates(ctx: DailyContext, task: Task, gap: Interval) -> list[datetime]:
 
 
 def _place_task(
-    ctx: DailyContext, task: Task, free: list[Interval], window: TimeRange
+    ctx: DailyContext, task: Task, free: list[Interval], window: Interval
 ) -> Interval | str:
-    """Devuelve el intervalo elegido o el motivo por el que no cabe."""
+    """Devuelve el intervalo elegido (UTC) o el motivo por el que no cabe."""
     duration = timedelta(minutes=task.estimated_minutes)
-    deadline = task.due_at if task.due_at and window.start < task.due_at < window.end else None
+    due = _utc(task.due_at) if task.due_at else None
+    deadline = due if due and window[0] < due < window[1] else None
     peak_hours = set(ctx.user.peak_energy_hours)
     tz = _tz(ctx)
 
@@ -315,7 +357,7 @@ def _place_task(
 def _deadline_risk(ctx: DailyContext, task: Task, reason: str) -> Signal | None:
     if task.due_at is None:
         return None
-    hours_left = (task.due_at - ctx.now).total_seconds() / 3600
+    hours_left = (_utc(task.due_at) - _utc(ctx.now)).total_seconds() / 3600
     if hours_left > RISK_HORIZON_HOURS:
         return None
     severity = SEVERITY_RISK_CRITICAL if hours_left <= RISK_CRITICAL_HOURS else SEVERITY_RISK_HIGH
@@ -333,20 +375,19 @@ def plan_day(
     ctx: DailyContext, tasks: list[Task], events: list[CalendarEvent]
 ) -> EngineResult[DayPlan]:
     """Construye el plan del día de ``ctx.today`` sin solapamientos."""
-    window = day_window(ctx)
+    tz = _tz(ctx)
+    window = _open_window(ctx)
     slots, signals = _resolve_events(ctx, events, window)
 
     blocks = [
         ScheduledBlock(kind=BlockKind.EVENT, ref_id=s.event.id, title=s.event.title,
-                       time_range=TimeRange(start=s.start, end=s.end),
+                       time_range=_local_range((s.start, s.end), tz),
                        is_proposed=s.proposal is not None)
         for s in slots
     ]
 
     prioritized = prioritize_tasks(ctx, tasks)
-    free = (
-        _subtract([(window.start, window.end)], [s.occupancy for s in slots]) if window else []
-    )
+    free = _subtract([window], [s.occupancy for s in slots]) if window else []
     unscheduled: list[UnscheduledTask] = []
     for task in prioritized.data:
         if task.status == TaskStatus.DEFERRED:
@@ -364,7 +405,7 @@ def plan_day(
             continue
         free = _subtract(free, [placed])
         blocks.append(ScheduledBlock(kind=BlockKind.TASK, ref_id=task.id, title=task.title,
-                                     time_range=TimeRange(start=placed[0], end=placed[1])))
+                                     time_range=_local_range(placed, tz)))
 
     # Tareas que el usuario ya había diferido: no se colocan, pero sí avisan si vencen pronto.
     for task in tasks:
@@ -375,7 +416,7 @@ def plan_day(
             if risk:
                 signals.append(risk)
 
-    blocks.sort(key=lambda b: (b.time_range.start, b.title, str(b.ref_id)))
+    blocks.sort(key=lambda b: (_utc(b.time_range.start), b.title, str(b.ref_id)))
     plan = DayPlan(
         user_id=ctx.user.id,
         day=ctx.today,
