@@ -8,6 +8,8 @@ from jomai.core.models import (
     CalendarEvent,
     DayPlan,
     SignalType,
+    Task,
+    TaskCategory,
     TimeRange,
 )
 from jomai.engines.daily_life import plan_day
@@ -103,3 +105,87 @@ def test_events_outside_day_ignored(ctx, user):
     assert "Viaje" not in {b.title for b in plan.blocks}
     assert {b.kind for b in plan.blocks} == {BlockKind.EVENT}
     assert plan.day == date(2026, 12, 2)
+
+
+# --- Colocación de tareas y DEADLINE_RISK -----------------------------------
+
+
+def _full_scenario(ctx, user):
+    return plan_day(ctx, f.make_tasks(user), [*f.make_events(user), f.make_conflicting_event(user)])
+
+
+def _task_range(plan: DayPlan, title: str) -> tuple:
+    b = next(b for b in plan.blocks if b.kind == BlockKind.TASK and b.title == title)
+    return b.time_range.start, b.time_range.end
+
+
+def test_full_day_plan(ctx, user):
+    plan = _full_scenario(ctx, user).data
+    L = f.local
+    assert _task_range(plan, "Pagar condominio") == (L(2026, 12, 2, 7), L(2026, 12, 2, 7, 10))
+    assert _task_range(plan, "Leer capítulo de libro") == (L(2026, 12, 2, 7, 10), L(2026, 12, 2, 7, 55))
+    assert _task_range(plan, "Organizar armario") == (L(2026, 12, 2, 7, 55), L(2026, 12, 2, 8, 55))
+    assert _task_range(plan, "Entregar informe trimestral") == (L(2026, 12, 2, 12, 15),
+                                                                 L(2026, 12, 2, 14, 15))
+    assert plan.unscheduled == []
+    assert_no_overlaps(plan)
+
+
+def test_no_overlaps_property(ctx, user):
+    for result in (_full_scenario(ctx, user), plan_day(ctx, f.make_tasks(user), [])):
+        assert_no_overlaps(result.data)
+
+
+def test_work_tasks_inside_work_window(ctx, user):
+    plan = _full_scenario(ctx, user).data
+    work_start, work_end = f.local(2026, 12, 2, 9), f.local(2026, 12, 2, 17)
+    by_title = {t.title: t for t in f.make_tasks(user)}
+    for block in plan.blocks:
+        if block.kind != BlockKind.TASK:
+            continue
+        inside = work_start <= block.time_range.start and block.time_range.end <= work_end
+        is_work = by_title[block.title].category == TaskCategory.WORK
+        assert inside == is_work, block.title
+
+
+def test_high_energy_prefers_peak_hours(ctx, user):
+    peak11 = user.model_copy(update={"peak_energy_hours": [11]})
+    c = ctx.model_copy(update={"user": peak11})
+    plan = plan_day(c, f.make_tasks(peak11), []).data
+    assert _task_range(plan, "Entregar informe trimestral") == (f.local(2026, 12, 2, 11),
+                                                                 f.local(2026, 12, 2, 13))
+
+
+def test_task_must_finish_before_due(ctx, user):
+    urgent = Task(user_id=user.id, title="Preparar maleta", estimated_minutes=120,
+                  due_at=f.local(2026, 12, 2, 8))
+    result = plan_day(ctx, [urgent], [])
+    assert [u.reason for u in result.data.unscheduled] == ["no cabe antes de la fecha límite"]
+    risks = _signals(result, SignalType.DEADLINE_RISK)
+    assert len(risks) == 1 and risks[0].severity == 1.0
+    assert risks[0].related_entity_ids == [urgent.id]
+
+
+def test_task_longer_than_any_gap(ctx, user):
+    huge = Task(user_id=user.id, title="Maratón de series", estimated_minutes=20 * 60)
+    plan = plan_day(ctx, [huge, *f.make_tasks(user)], f.make_events(user)).data
+    assert [(u.title, u.reason) for u in plan.unscheduled] == [
+        ("Maratón de series", "no hay hueco suficiente")]
+    assert_no_overlaps(plan)
+
+
+def test_day_already_over(ctx, user):
+    late = ctx.model_copy(update={"now": f.local(2026, 12, 2, 23, 30)})
+    plan = plan_day(late, f.make_tasks(user), f.make_events(user)).data
+    assert [b for b in plan.blocks if b.kind == BlockKind.TASK] == []
+    assert len(plan.unscheduled) == 4
+
+
+def test_deferred_due_soon_raises_risk(ctx, user):
+    tasks = f.make_tasks(user)
+    tasks[1] = tasks[1].model_copy(update={"due_at": f.local(2026, 12, 3, 13)})  # +30 h
+    low = ctx.model_copy(update={"low_energy_mode": True})
+    result = plan_day(low, tasks, [])
+    risks = {s.related_entity_ids[0]: s.severity for s in _signals(result, SignalType.DEADLINE_RISK)}
+    assert risks == {tasks[1].id: 0.7}
+    assert tasks[1].id in {u.task_id for u in result.data.unscheduled}

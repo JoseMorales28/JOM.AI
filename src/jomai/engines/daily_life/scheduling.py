@@ -25,8 +25,13 @@ from jomai.core.models import (
     Signal,
     SignalType,
     Task,
+    TaskCategory,
+    TaskStatus,
     TimeRange,
+    UnscheduledTask,
 )
+
+from .prioritization import prioritize_tasks
 
 Interval = tuple[datetime, datetime]
 """Intervalo semiabierto ``[inicio, fin)``."""
@@ -36,6 +41,17 @@ ROUND_MINUTES = 5
 SEVERITY_PROPOSAL = 0.4
 SEVERITY_UNRESOLVED = 0.8
 SEVERITY_BOTH_CRITICAL = 1.0
+
+HIGH_ENERGY_LEVEL = 4
+"""Desde este ``energy_required`` la tarea se intenta colocar en horas pico."""
+RISK_HORIZON_HOURS = 48
+RISK_CRITICAL_HOURS = 24
+SEVERITY_RISK_CRITICAL = 1.0
+SEVERITY_RISK_HIGH = 0.7
+
+REASON_NO_GAP = "no hay hueco suficiente"
+REASON_AFTER_DEADLINE = "no cabe antes de la fecha límite"
+REASON_DAY_OVER = "el día ya terminó"
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +237,79 @@ def _resolve_events(
 
 
 # ---------------------------------------------------------------------------
+# Colocación de tareas
+# ---------------------------------------------------------------------------
+
+
+def _allowed_gaps(ctx: DailyContext, task: Task, free: list[Interval]) -> list[Interval]:
+    """Huecos donde puede ir la tarea según el horario laboral."""
+    work = ctx.user.work
+    if ctx.today.weekday() not in work.workdays:
+        return free
+    span = _local_span(ctx.today, work.window.start, work.window.end, _tz(ctx))
+    if task.category == TaskCategory.WORK:
+        return _intersect(free, span)
+    return _subtract(free, [span])
+
+
+def _candidates(ctx: DailyContext, task: Task, gap: Interval) -> list[datetime]:
+    """Inicios posibles dentro de un hueco: su comienzo y, para tareas exigentes,
+    cada hora pico que caiga dentro."""
+    starts = [gap[0]]
+    if task.energy_required >= HIGH_ENERGY_LEVEL:
+        tz = _tz(ctx)
+        for offset in (0, 1):  # la ventana puede cruzar la medianoche
+            day = ctx.today + timedelta(days=offset)
+            for hour in ctx.user.peak_energy_hours:
+                moment = _at(day, time(hour), tz)
+                if gap[0] < moment < gap[1]:
+                    starts.append(moment)
+    return starts
+
+
+def _place_task(
+    ctx: DailyContext, task: Task, free: list[Interval], window: TimeRange
+) -> Interval | str:
+    """Devuelve el intervalo elegido o el motivo por el que no cabe."""
+    duration = timedelta(minutes=task.estimated_minutes)
+    deadline = task.due_at if task.due_at and window.start < task.due_at < window.end else None
+    peak_hours = set(ctx.user.peak_energy_hours)
+    tz = _tz(ctx)
+
+    fits_ignoring_deadline = False
+    options: list[datetime] = []
+    for gap in _allowed_gaps(ctx, task, free):
+        for start in _candidates(ctx, task, gap):
+            end = start + duration
+            if end > gap[1]:
+                continue
+            fits_ignoring_deadline = True
+            if deadline is None or end <= deadline:
+                options.append(start)
+    if not options:
+        return REASON_AFTER_DEADLINE if fits_ignoring_deadline else REASON_NO_GAP
+
+    options.sort()
+    if task.energy_required >= HIGH_ENERGY_LEVEL:
+        in_peak = [s for s in options if s.astimezone(tz).hour in peak_hours]
+        if in_peak:
+            return in_peak[0], in_peak[0] + duration
+    return options[0], options[0] + duration
+
+
+def _deadline_risk(ctx: DailyContext, task: Task, reason: str) -> Signal | None:
+    if task.due_at is None:
+        return None
+    hours_left = (task.due_at - ctx.now).total_seconds() / 3600
+    if hours_left > RISK_HORIZON_HOURS:
+        return None
+    severity = SEVERITY_RISK_CRITICAL if hours_left <= RISK_CRITICAL_HOURS else SEVERITY_RISK_HIGH
+    return _signal(ctx, SignalType.DEADLINE_RISK, severity, [task.id],
+                   {"task": task.title, "due_at": task.due_at.isoformat(),
+                    "hours_left": round(hours_left, 1), "reason": reason})
+
+
+# ---------------------------------------------------------------------------
 # API pública
 # ---------------------------------------------------------------------------
 
@@ -238,13 +327,39 @@ def plan_day(
                        is_proposed=s.proposal is not None)
         for s in slots
     ]
+
+    prioritized = prioritize_tasks(ctx, tasks)
+    free = (
+        _subtract([(window.start, window.end)], [s.occupancy for s in slots]) if window else []
+    )
+    unscheduled: list[UnscheduledTask] = []
+    for task in prioritized.data:
+        if task.status == TaskStatus.DEFERRED:
+            placed: Interval | str = task.deferred_reason or "tarea diferida"
+        elif window is None:
+            placed = REASON_DAY_OVER
+        else:
+            placed = _place_task(ctx, task, free, window)
+
+        if isinstance(placed, str):
+            unscheduled.append(UnscheduledTask(task_id=task.id, title=task.title, reason=placed))
+            risk = _deadline_risk(ctx, task, placed)
+            if risk:
+                signals.append(risk)
+            continue
+        free = _subtract(free, [placed])
+        blocks.append(ScheduledBlock(kind=BlockKind.TASK, ref_id=task.id, title=task.title,
+                                     time_range=TimeRange(start=placed[0], end=placed[1])))
+
     blocks.sort(key=lambda b: (b.time_range.start, b.title))
     plan = DayPlan(
         user_id=ctx.user.id,
         day=ctx.today,
         blocks=blocks,
+        unscheduled=unscheduled,
         proposals=[s.proposal for s in slots if s.proposal is not None],
     )
     return EngineResult[DayPlan](
-        engine=EngineName.DAILY_LIFE, user_id=ctx.user.id, data=plan, signals=signals
+        engine=EngineName.DAILY_LIFE, user_id=ctx.user.id, data=plan, signals=signals,
+        warnings=prioritized.warnings,
     )
