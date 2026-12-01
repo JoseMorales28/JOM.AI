@@ -1,0 +1,150 @@
+"""Pruebas del esquema de datos unificado (Paso 1)."""
+
+from datetime import date, time
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from jomai.core.models import (
+    ActionType,
+    AppBlockRule,
+    AppCategory,
+    ApprovalStatus,
+    CalendarEvent,
+    Candle,
+    DailyContext,
+    EngineName,
+    EngineResult,
+    Money,
+    OrchestratorAction,
+    PriorityLevel,
+    RegionalSettings,
+    RuleOrigin,
+    Signal,
+    SignalType,
+    Task,
+    TimeOfDayWindow,
+    TimeRange,
+    Timeframe,
+    WeeklyMenu,
+)
+from tests.mocks import factories as f
+
+
+def test_mock_dataset_builds():
+    user = f.make_user()
+    assert user.regional.timezone == "America/Caracas"
+    assert len(f.make_tasks(user)) == 4
+    assert len(f.make_events(user)) == 2
+    assert len(f.make_weekly_menu(user).meals) == 3
+    assert len(f.make_device_activity(user)) == 2
+    assert len(f.make_transactions(user)) == 3
+    assert len(f.make_candles()) == 30
+    assert len(f.make_messages(user)) == 2
+
+
+def test_invalid_timezone_rejected():
+    with pytest.raises(ValidationError):
+        RegionalSettings(timezone="Marte/Olympus")
+
+
+def test_task_levels_are_bounded():
+    user = f.make_user()
+    with pytest.raises(ValidationError):
+        Task(user_id=user.id, title="x", urgency=6)
+
+
+def test_naive_datetime_rejected():
+    from datetime import datetime
+
+    with pytest.raises(ValidationError):
+        TimeRange(start=datetime(2026, 12, 1, 9), end=datetime(2026, 12, 1, 10))
+
+
+def test_time_range_order_and_overlap():
+    a = TimeRange(start=f.local(2026, 12, 2, 9), end=f.local(2026, 12, 2, 10))
+    b = TimeRange(start=f.local(2026, 12, 2, 9, 30), end=f.local(2026, 12, 2, 11))
+    c = TimeRange(start=f.local(2026, 12, 2, 10), end=f.local(2026, 12, 2, 11))
+    assert a.overlaps(b)
+    assert not a.overlaps(c)  # tocarse en el borde no es solapamiento
+    with pytest.raises(ValidationError):
+        TimeRange(start=f.local(2026, 12, 2, 10), end=f.local(2026, 12, 2, 9))
+
+
+def test_critical_event_is_never_flexible():
+    user = f.make_user()
+    ev = CalendarEvent(user_id=user.id, title="Cirugía", is_critical=True, is_flexible=True,
+                       time_range=TimeRange(start=f.local(2026, 12, 3, 8), end=f.local(2026, 12, 3, 9)))
+    assert ev.is_flexible is False
+
+
+def test_weekly_menu_must_start_monday():
+    user = f.make_user()
+    with pytest.raises(ValidationError):
+        WeeklyMenu(user_id=user.id, week_start=date(2026, 12, 1))  # martes
+
+
+def test_ingredient_name_normalized():
+    menu = f.make_weekly_menu(f.make_user())
+    assert menu.meals[0].recipe.ingredients[0].name == "harina de maíz"
+
+
+def test_window_crossing_midnight():
+    w = TimeOfDayWindow(start=time(22, 30), end=time(6, 30))
+    assert w.crosses_midnight
+    assert w.contains(time(23, 0)) and w.contains(time(5, 0))
+    assert not w.contains(time(12, 0))
+
+
+def test_money_is_exact_and_currency_safe():
+    total = Money(amount=Decimal("0.10")) + Money(amount=Decimal("0.20"))
+    assert total.amount == Decimal("0.30")
+    with pytest.raises(ValueError):
+        Money(amount=Decimal("1"), currency="USD") + Money(amount=Decimal("1"), currency="VES")
+
+
+def test_incoherent_candle_rejected():
+    with pytest.raises(ValidationError):
+        Candle(symbol="BTC", timeframe=Timeframe.D1, open_time=f.local(2026, 12, 1),
+               open=100, high=99, low=95, close=98, volume=1)
+
+
+def test_hammer_geometry():
+    hammer = f.make_candles()[-1]
+    assert hammer.is_bullish
+    assert hammer.lower_shadow > 2 * hammer.body
+
+
+def test_priority_from_score():
+    assert PriorityLevel.from_score(0.9) is PriorityLevel.CRITICAL
+    assert PriorityLevel.from_score(0.05) is PriorityLevel.NOISE
+
+
+def test_engine_result_and_orchestrator_contract():
+    """Simula el flujo transversal: Motor 2 detecta déficit → Orquestador actúa."""
+    user = f.make_user()
+    signal = Signal(user_id=user.id, source=EngineName.WELLBEING, type=SignalType.SLEEP_DEFICIT,
+                    severity=0.8, payload={"sleep_hours": 5.25, "debt_hours": 2.75})
+    rule = AppBlockRule(user_id=user.id, name="Desconexión nocturna",
+                        window=TimeOfDayWindow(start=time(22, 0), end=time(6, 30)),
+                        blocked_categories=[AppCategory.SOCIAL, AppCategory.GAMES],
+                        origin=RuleOrigin.AUTO_ADJUSTED)
+    result = EngineResult[list[AppBlockRule]](engine=EngineName.WELLBEING, user_id=user.id,
+                                               data=[rule], signals=[signal])
+    assert result.signals[0].type is SignalType.SLEEP_DEFICIT
+
+    ctx = DailyContext(user=user, today=date(2026, 12, 2), energy_level=2,
+                       active_signals=result.signals, low_energy_mode=True)
+    action = OrchestratorAction(user_id=user.id, action_type=ActionType.REPRIORITIZE_TASKS,
+                                target_engine=EngineName.DAILY_LIFE, triggered_by=[signal.id],
+                                rationale="Dormiste 5h15: solo tareas esenciales hoy.")
+    assert ctx.low_energy_mode
+    assert action.status is ApprovalStatus.PENDING
+
+
+def test_models_round_trip_json():
+    user = f.make_user()
+    for obj in [user, *f.make_tasks(user), f.make_weekly_menu(user), *f.make_transactions(user)]:
+        again = type(obj).model_validate_json(obj.model_dump_json())
+        assert again == obj
