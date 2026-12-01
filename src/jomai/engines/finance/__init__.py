@@ -2,6 +2,12 @@
 
 from .classifier import classify_transactions
 from .rates import RateTable
+from .reports import generate_report
 from .summary import summarize_month
 
-__all__ = ["RateTable", "classify_transactions", "summarize_month"]
+__all__ = [
+    "RateTable",
+    "classify_transactions",
+    "generate_report",
+    "summarize_month",
+]
