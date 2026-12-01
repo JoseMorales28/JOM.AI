@@ -51,7 +51,7 @@ def _circular_gap_hours(a: float, b: float) -> float:
     return min(gap, MINUTES_PER_DAY - gap) / 60
 
 
-def _target_bedtime_at(night_of: date, bedtime: time, tz: ZoneInfo) -> datetime:
+def target_bedtime_at(night_of: date, bedtime: time, tz: ZoneInfo) -> datetime:
     """Hora objetivo de acostarse para la noche D (antes de mediodía ⇒ ya es D+1)."""
     day = night_of if bedtime >= time(12) else night_of + timedelta(days=1)
     return datetime.combine(day, bedtime, tzinfo=tz)
@@ -92,7 +92,7 @@ def _assess_night(
     gap = _circular_gap_hours(midpoint, _target_midpoint(ctx))
     alignment = max(0.0, 1 - gap / ALIGNMENT_ZERO_HOURS)
 
-    target_bed = _target_bedtime_at(day.activity_date, prefs.target_bedtime, tz)
+    target_bed = target_bedtime_at(day.activity_date, prefs.target_bedtime, tz)
     late = max(0.0, (start - target_bed).total_seconds() / 60)
 
     score = (
