@@ -36,6 +36,9 @@ class PriorityWeights:
     energy: float = 0.10
 
 
+DEFAULT_WEIGHTS = PriorityWeights()
+
+
 def _level(value: int) -> float:
     """Escala 1..5 → 0..1."""
     return (value - 1) / 4
@@ -72,13 +75,14 @@ def _sort_key(task: Task) -> tuple:
 def prioritize_tasks(
     ctx: DailyContext,
     tasks: list[Task],
-    weights: PriorityWeights = PriorityWeights(),
+    weights: PriorityWeights | None = None,
 ) -> EngineResult[list[Task]]:
     """Calcula ``priority_score`` y devuelve copias ordenadas de mayor a menor prioridad.
 
     Solo se consideran tareas pendientes o en curso. En ``low_energy_mode`` las tareas
     no esenciales se marcan como diferidas (conservan su puntuación).
     """
+    weights = weights or DEFAULT_WEIGHTS
     warnings: list[str] = []
     actionable = [t for t in tasks if t.status in ACTIONABLE]
     skipped = len(tasks) - len(actionable)

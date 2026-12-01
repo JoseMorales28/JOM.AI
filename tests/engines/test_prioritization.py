@@ -1,6 +1,6 @@
 """Pruebas del Motor 1 — priorización ponderada de tareas."""
 
-from datetime import timedelta, timezone
+from datetime import UTC, timedelta
 
 import pytest
 
@@ -34,7 +34,7 @@ def test_deadline_term_bounds(ctx, user):
 
 def test_due_at_in_utc_is_equivalent(ctx, user):
     local_task = f.make_tasks(user)[0]
-    utc_task = local_task.model_copy(update={"due_at": local_task.due_at.astimezone(timezone.utc)})
+    utc_task = local_task.model_copy(update={"due_at": local_task.due_at.astimezone(UTC)})
     a = prioritize_tasks(ctx, [local_task]).data[0].priority_score
     b = prioritize_tasks(ctx, [utc_task]).data[0].priority_score
     assert a == b
