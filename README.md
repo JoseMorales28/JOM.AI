@@ -10,8 +10,8 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 
 | Paso | Módulo | Estado |
 |---|---|---|
-| 1 | Estructura del proyecto + modelos de datos unificados | 🟡 En revisión |
-| 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | ⏳ |
+| 1 | Estructura del proyecto + modelos de datos unificados | ✅ Aprobado |
+| 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | ⏭️ Siguiente |
 | 3 | Motor 2 — Bienestar digital, sueño y desconexión | ⏳ |
 | 4 | Motor 3 — Finanzas y generador de PDF | ⏳ |
 | 5 | Motor 4 — Análisis técnico de velas | ⏳ |
