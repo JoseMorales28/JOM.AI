@@ -7,6 +7,7 @@ Ver ``docs/superpowers/specs/2026-12-01-motor3-finanzas-design.md`` §5.4.
 
 from decimal import Decimal
 from pathlib import Path
+from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 from reportlab.graphics.charts.barcharts import VerticalBarChart
@@ -17,7 +18,15 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    Flowable,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 from jomai.core.models import (
     Budget,
@@ -62,6 +71,8 @@ CATEGORY_LABELS = {
 NATURE_LABELS = {ExpenseNature.FIXED: "Fijo", ExpenseNature.VARIABLE: "Variable",
                  ExpenseNature.RECURRING: "Recurrente",
                  ExpenseNature.EXTRAORDINARY: "Extraordinario"}
+MONTHS_PER_TABLE = 6
+"""Columnas de meses por tabla del Comparativo (más se vuelve ilegible en A4)."""
 PALETTE = [colors.HexColor(c) for c in ("#2a6f97", "#e07a5f", "#81b29a", "#f2cc8f",
                                         "#3d405b", "#9c89b8", "#c9ada7", "#6d6875")]
 HEADER_BG = colors.HexColor("#2a6f97")
@@ -89,6 +100,16 @@ def fmt(amount: Decimal) -> str:
 def month_label(period: str) -> str:
     year, month = period.split("-")
     return f"{MONTH_NAMES[int(month) - 1]} {year}"
+
+
+def short_month_label(period: str) -> str:
+    year, month = period.split("-")
+    return f"{MONTH_NAMES[int(month) - 1][:3].lower()} {year[2:]}"
+
+
+def text(value: str, style: ParagraphStyle = SMALL) -> Paragraph:
+    """Texto de usuario como párrafo: siempre escapado (nunca se interpreta como markup)."""
+    return Paragraph(escape(value), style)
 
 
 def shift_period(period: str, months: int) -> str:
@@ -148,14 +169,18 @@ def _pie(summary: MonthlySummary) -> Drawing | None:
 
 
 def _bars(labels: list[str], values: list[Decimal]) -> Drawing:
+    many = len(labels) > MONTHS_PER_TABLE
     drawing = Drawing(17 * cm, 5.5 * cm)
     chart = VerticalBarChart()
     chart.x, chart.y, chart.width, chart.height = 1.5 * cm, 0.8 * cm, 14 * cm, 4.2 * cm
     chart.data = [[float(v) for v in values]]
     chart.categoryAxis.categoryNames = labels
     chart.categoryAxis.labels.fontName = chart.valueAxis.labels.fontName = "Helvetica"
-    chart.categoryAxis.labels.fontSize = 7
+    chart.categoryAxis.labels.fontSize = 6 if many else 7
     chart.valueAxis.labels.fontSize = 7
+    if many:
+        chart.categoryAxis.labels.angle = 45
+        chart.categoryAxis.labels.boxAnchor = "ne"
     chart.valueAxis.valueMin = 0
     chart.bars[0].fillColor = PALETTE[0]
     drawing.add(chart)
@@ -218,7 +243,7 @@ def _executive(summary: MonthlySummary, include_charts: bool) -> list[Flowable]:
         story.append(Paragraph("Sin gastos clasificados.", BODY))
 
     if include_charts and (chart := _pie(summary)):
-        story += [Paragraph("Distribución por categoría", H2), chart]
+        story.append(KeepTogether([Paragraph("Distribución por categoría", H2), chart]))
     return story
 
 
@@ -254,7 +279,7 @@ def _detailed(
         if tx.direction == TransactionDirection.EXPENSE and amount is not None:
             by_merchant.setdefault(tx.merchant or tx.description, []).append(amount)
     merchant_rows = [["Por comercio", "Total", "N.º"]] + [
-        [name, fmt(sum(v, Decimal(0))), str(len(v))]
+        [text(name), fmt(sum(v, Decimal(0))), str(len(v))]
         for name, v in sorted(by_merchant.items(), key=lambda kv: (-sum(kv[1]), kv[0]))
     ]
     if len(merchant_rows) == 1:
@@ -270,7 +295,7 @@ def _detailed(
             category = CATEGORY_LABELS[tx.category] if tx.category else "—"
         tx_rows.append([
             tx.occurred_at.astimezone(tz).strftime("%d/%m"),
-            Paragraph(tx.description, SMALL),
+            text(tx.description),
             category,
             NATURE_LABELS[tx.nature] if tx.nature else "—",
             f"{fmt(tx.amount.amount)} {tx.amount.currency}",
@@ -296,21 +321,31 @@ def _comparative(summaries: list[MonthlySummary], include_charts: bool) -> list[
     def variation(last: Decimal, previous: Decimal) -> str:
         return f"{fmt((last - previous) / previous * 100)} %" if previous > 0 else "—"
 
-    rows = [["Categoría", *labels, "Var. %"]]
-    for category in categories:
-        values = [total(s, category) for s in summaries]
-        rows.append([CATEGORY_LABELS[category], *map(fmt, values),
-                     variation(values[-1], values[-2]) if len(values) > 1 else "—"])
+    names = [CATEGORY_LABELS[c] for c in categories] + ["Total gastos", "Ingresos"]
+    series = [[total(s, c) for s in summaries] for c in categories]
     expenses = [s.total_expenses.amount for s in summaries]
-    incomes = [s.total_income.amount for s in summaries]
-    rows.append(["Total gastos", *map(fmt, expenses), variation(expenses[-1], expenses[-2])])
-    rows.append(["Ingresos", *map(fmt, incomes), variation(incomes[-1], incomes[-2])])
-    width = 13 * cm / (len(labels) + 1)
-    table = _table(rows, [4 * cm, *[width] * (len(labels) + 1)])
-    table.setStyle(TableStyle([("FONTNAME", (0, -2), (-1, -1), "Helvetica-Bold")]))
-    story.append(table)
+    series += [expenses, [s.total_income.amount for s in summaries]]
+
+    header = ParagraphStyle("JomHead", parent=SMALL, textColor=colors.white,
+                            fontName="Helvetica-Bold", alignment=2)
+    indices = list(range(len(summaries)))
+    chunks = [indices[i:i + MONTHS_PER_TABLE] for i in range(0, len(indices), MONTHS_PER_TABLE)]
+    for n, chunk in enumerate(chunks):
+        last = n == len(chunks) - 1
+        rows = [["Categoría", *[Paragraph(labels[i], header) for i in chunk],
+                 *(["Var. %"] if last else [])]]
+        for name, values in zip(names, series, strict=True):
+            var = [variation(values[-1], values[-2]) if len(values) > 1 else "—"] if last else []
+            rows.append([name, *[fmt(values[i]) for i in chunk], *var])
+        width = 13 * cm / (len(rows[0]) - 1)
+        table = _table(rows, [4 * cm, *[width] * (len(rows[0]) - 1)])
+        table.setStyle(TableStyle([("FONTNAME", (0, -2), (-1, -1), "Helvetica-Bold")]))
+        story += [table, Spacer(1, 0.3 * cm)]
     if include_charts:
-        story += [Paragraph("Gasto total por mes", H2), _bars(labels, expenses)]
+        short = [short_month_label(s.period) for s in summaries]
+        bar_labels = short if len(summaries) > MONTHS_PER_TABLE else labels
+        story.append(KeepTogether([Paragraph("Gasto total por mes", H2),
+                                   _bars(bar_labels, expenses)]))
     return story
 
 
@@ -342,9 +377,8 @@ def generate_report(
     title = REPORT_TITLES[request.report_type]
     story: list[Flowable] = [
         Paragraph(f"{title} — {month_label(request.period)}", TITLE),
-        Paragraph(f"Moneda: {request.currency} · Tasa: {RATE_LABELS[source]} · "
-                  f"Generado: {ctx.now.astimezone(tz):%d/%m/%Y %H:%M} · {ctx.user.name}",
-                  SUBTITLE),
+        text(f"Moneda: {request.currency} · Tasa: {RATE_LABELS[source]} · "
+             f"Generado: {ctx.now.astimezone(tz):%d/%m/%Y %H:%M} · {ctx.user.name}", SUBTITLE),
     ]
     if request.report_type == ReportType.EXECUTIVE:
         story += _executive(summary_for(request.period), request.include_charts)
@@ -357,12 +391,21 @@ def generate_report(
         periods = [shift_period(request.period, -k)
                    for k in range(request.compare_with_months, -1, -1)]
         story += _comparative([summary_for(p) for p in periods], request.include_charts)
+    warnings = list(dict.fromkeys(warnings))
+    if warnings:
+        story.append(Paragraph("Avisos", H2))
+        story += [text(f"• {w}") for w in warnings]
     story += [Spacer(1, 0.4 * cm),
               Paragraph("Montos convertidos con la tasa vigente en la fecha de cada "
                         "transacción. Generado por JOM.AI.", SMALL)]
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"jomai_{request.report_type.value}_{request.period}_{source.value}.pdf"
+    # Un subdirectorio por usuario y un nombre que distingue todo lo que cambia el contenido.
+    user_dir = output_dir / str(ctx.user.id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+    months = (f"_{request.compare_with_months}m"
+              if request.report_type == ReportType.MONTHLY_COMPARISON else "")
+    path = user_dir / (f"jomai_{request.report_type.value}_{request.period}_{source.value}_"
+                       f"{request.currency.lower()}{months}.pdf")
     pages: list[int] = []
 
     def footer(canvas, doc) -> None:
@@ -385,5 +428,5 @@ def generate_report(
     )
     return EngineResult[GeneratedReport](
         engine=EngineName.FINANCE, user_id=ctx.user.id, data=report,
-        warnings=list(dict.fromkeys(warnings)),
+        warnings=warnings,
     )

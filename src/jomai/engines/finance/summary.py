@@ -110,7 +110,13 @@ def summarize_month(
                 [budget.id],
                 {"category": category.value, "period": period, "spent": str(total.amount),
                  "limit": str(limit.amount), "currency": currency, "rate_source": source.value},
+                key=f"{source.value}:{currency}",
             ))
+    # Presupuestos sin gasto también se muestran (0 % usado).
+    for category, (_, limit) in limits.items():
+        if category not in by_category:
+            rows.append(CategoryTotal(category=category, total=Money(amount=ZERO, currency=currency),
+                                      transaction_count=0, budget_limit=limit))
     rows.sort(key=lambda r: (-r.total.amount, r.category.value))
     signals.sort(key=lambda s: s.payload["category"])
 

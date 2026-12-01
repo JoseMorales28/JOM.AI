@@ -97,3 +97,18 @@ def test_inputs_not_mutated_and_deterministic(ctx, history):
     b = classify_transactions(ctx, history, rates)
     assert all(t.category is None for t in history)
     assert a.data == b.data and a.signals == b.signals
+
+
+@pytest.mark.parametrize("merchant, category", [
+    ("Mercado Libre", C.SHOPPING), ("Uber Eats", C.DINING), ("Cuota gimnasio", C.HEALTH),
+    ("Agua Minalba", C.GROCERIES), ("Amazon Prime Video", C.SUBSCRIPTIONS),
+])
+def test_specific_phrases_win(merchant, category):
+    from decimal import Decimal
+
+    from jomai.core.models import Money, Transaction
+    from jomai.engines.finance.classifier import categorize
+
+    tx = Transaction(user_id=f.make_user().id, occurred_at=f.local(2026, 11, 1, 12),
+                     description="Compra", merchant=merchant, amount=Money(amount=Decimal(10)))
+    assert categorize(tx)[0] == category

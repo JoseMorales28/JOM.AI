@@ -102,3 +102,19 @@ def test_unclassified_goes_to_other(ctx, user, rates):
     result = summarize_month(ctx, raw, [], rates, "2026-11")
     assert [c.category for c in result.data.by_category] == [C.OTHER]
     assert any("sin clasificar" in w for w in result.warnings)
+
+
+def test_budget_without_spending_is_listed(ctx, user, classified, rates):
+    health = Budget(user_id=user.id, month="2026-11", category=C.HEALTH, limit=usd("50"))
+    s = summarize_month(ctx, classified, [health], rates, "2026-11").data
+    row = next(c for c in s.by_category if c.category == C.HEALTH)
+    assert (row.total, row.transaction_count, row.budget_limit) == (usd("0.00"), 0, usd("50.00"))
+    assert s.total_expenses == usd("917.29")
+
+
+def test_signals_differ_by_rate_source(ctx, user, classified, rates):
+    budgets = f.make_budgets(user)
+    a = summarize_month(ctx, classified, budgets, rates, "2026-11").signals
+    b = summarize_month(ctx, classified, budgets, rates, "2026-11",
+                        source=RateSource.PARALLEL).signals
+    assert a[0].id != b[0].id

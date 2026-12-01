@@ -1,9 +1,10 @@
 """Conversión de monedas por fecha y fuente de tasa (Motor 3).
 
-Todas las conversiones pasan por VES salvo misma moneda o USD↔USDT (1:1). El dólar usa la
-fuente elegida (BCV/paralelo → USD, Binance P2P → USDT); el euro siempre BCV EUR, la única
-fuente con euro. Se usa la tasa más reciente con fecha ≤ la de la transacción; si no hay,
-no se inventa: se devuelve ``None``.
+Todo se expresa en «dólares»: USD y USDT valen 1; el bolívar vale 1 / tasa del dólar de la
+fuente elegida (BCV/paralelo → USD, Binance P2P → USDT); el euro usa el cruce oficial
+EUR/USD del BCV (tasa EUR / tasa USD), así su valor no depende de la fuente del dólar.
+Se usa la tasa más reciente con fecha ≤ la de la transacción; si no hay, no se inventa:
+se devuelve ``None``.
 """
 
 from bisect import bisect_right
@@ -45,21 +46,24 @@ class RateTable:
         i = bisect_right(dates, on)
         return self._values[(source, base)][i - 1] if i else None
 
-    def _ves_per_unit(self, currency: str, on: date, source: RateSource) -> Decimal | None:
-        if currency == VES:
-            return Decimal(1)
+    def _dollars_per_unit(self, currency: str, on: date, source: RateSource) -> Decimal | None:
         if currency in DOLLAR_LIKE:
-            return self.rate(source, DOLLAR_BASE[source], on)
+            return Decimal(1)
+        if currency == VES:
+            dollar = self.rate(source, DOLLAR_BASE[source], on)
+            return Decimal(1) / dollar if dollar else None
         if currency == "EUR":
-            return self.rate(RateSource.BCV, "EUR", on)
-        return self.rate(source, currency, on)
+            eur = self.rate(RateSource.BCV, "EUR", on)
+            usd = self.rate(RateSource.BCV, "USD", on)
+            return eur / usd if eur and usd else None
+        return None
 
     def convert(self, money: Money, to: str, on: date, source: RateSource) -> Money | None:
         """Convierte ``money`` a la moneda ``to`` con la tasa vigente el día ``on``."""
-        if money.currency == to or {money.currency, to} <= DOLLAR_LIKE:
+        if money.currency == to:
             return Money(amount=quantize(money.amount), currency=to)
-        from_rate = self._ves_per_unit(money.currency, on, source)
-        to_rate = self._ves_per_unit(to, on, source)
-        if from_rate is None or to_rate is None:
+        from_value = self._dollars_per_unit(money.currency, on, source)
+        to_value = self._dollars_per_unit(to, on, source)
+        if from_value is None or to_value is None:
             return None
-        return Money(amount=quantize(money.amount * from_rate / to_rate), currency=to)
+        return Money(amount=quantize(money.amount * from_value / to_value), currency=to)

@@ -20,8 +20,13 @@ def make_signal(
     severity: float,
     ids: list[uuid.UUID],
     payload: dict[str, Any],
+    key: str = "",
 ) -> Signal:
-    """Señal reproducible: id derivado de su contenido y ``emitted_at = ctx.now``."""
-    return Signal(id=stable_id(kind, *ids, ctx.now.isoformat()), user_id=ctx.user.id,
+    """Señal reproducible: id derivado de su contenido y ``emitted_at = ctx.now``.
+
+    ``key`` distingue señales sobre las mismas entidades calculadas de forma distinta
+    (p. ej. con otra fuente de tasa)."""
+    parts = (kind, *ids, ctx.now.isoformat(), *((key,) if key else ()))
+    return Signal(id=stable_id(*parts), user_id=ctx.user.id,
                   source=source, type=kind, severity=severity, emitted_at=ctx.now,
                   related_entity_ids=ids, payload=payload)

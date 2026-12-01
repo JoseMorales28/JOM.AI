@@ -38,14 +38,16 @@ RULES: dict[ExpenseCategory, tuple[str, ...]] = {
     C.UTILITIES: ("cantv", "corpoelec", "hidrocapital", "internet", "luz", "agua", "gas",
                   "movistar", "digitel"),
     C.GROCERIES: ("supermercado", "automercado", "gama", "central madeirense", "madeirense",
-                  "forum", "mercado"),
-    C.DINING: ("restaurante", "cena", "almuerzo", "pizza", "cafe", "la casa del llano"),
+                  "forum", "mercado", "minalba", "agua minalba"),
+    C.DINING: ("restaurante", "cena", "almuerzo", "pizza", "cafe", "la casa del llano",
+               "uber eats", "pedidosya", "yummy"),
     C.TRANSPORT: ("gasolina", "uber", "ridery", "metro", "estacionamiento"),
-    C.HEALTH: ("farmacia", "farmatodo", "locatel", "medico", "clinica"),
+    C.HEALTH: ("farmacia", "farmatodo", "locatel", "medico", "clinica", "gimnasio", "gym"),
     C.EDUCATION: ("colegio", "universidad", "curso", "matricula"),
     C.ENTERTAINMENT: ("cine", "cinex", "concierto", "teatro"),
-    C.SUBSCRIPTIONS: ("netflix", "spotify", "disney", "youtube premium", "icloud", "chatgpt"),
-    C.SHOPPING: ("amazon", "mercadolibre", "tienda", "ropa"),
+    C.SUBSCRIPTIONS: ("netflix", "spotify", "disney", "youtube premium", "icloud", "chatgpt",
+                      "prime video"),
+    C.SHOPPING: ("amazon", "mercadolibre", "mercado libre", "tienda", "ropa"),
     C.DEBT: ("prestamo", "cuota", "tarjeta de credito"),
     C.SAVINGS_INVESTMENT: ("ahorro", "inversion"),
 }
@@ -81,11 +83,15 @@ def normalize(text: str) -> str:
 
 
 def _match(text: str) -> ExpenseCategory | None:
+    """Categoría de la frase más específica (más larga) que aparece como palabras completas;
+    así «mercado libre» gana a «mercado» y «uber eats» a «uber»."""
     padded = f" {normalize(text)} "
+    best: tuple[int, ExpenseCategory] | None = None
     for category, phrases in RULES.items():
-        if any(f" {p} " in padded for p in phrases):
-            return category
-    return None
+        for phrase in phrases:
+            if f" {phrase} " in padded and (best is None or len(phrase) > best[0]):
+                best = (len(phrase), category)
+    return best[1] if best else None
 
 
 def categorize(tx: Transaction) -> tuple[ExpenseCategory, Decimal]:
