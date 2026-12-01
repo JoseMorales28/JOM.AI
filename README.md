@@ -11,7 +11,7 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 | Paso | Módulo | Estado |
 |---|---|---|
 | 1 | Estructura del proyecto + modelos de datos unificados | ✅ Aprobado |
-| 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | ⏭️ Siguiente |
+| 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | 🔍 En revisión (PR) |
 | 3 | Motor 2 — Bienestar digital, sueño y desconexión | ⏳ |
 | 4 | Motor 3 — Finanzas y generador de PDF | ⏳ |
 | 5 | Motor 4 — Análisis técnico de velas | ⏳ |
@@ -28,3 +28,9 @@ pytest
 ```
 
 Requiere Python 3.11 o superior.
+
+## Demos
+
+```bash
+python scripts/demo_motor1_vida_diaria.py   # Motor 1: tareas priorizadas, plan del día y lista de compras
+```

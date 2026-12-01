@@ -32,7 +32,9 @@ from .communication import (
     Tone,
 )
 from .daily_life import (
+    BlockKind,
     CalendarEvent,
+    DayPlan,
     EventType,
     GroceryCategory,
     Ingredient,
@@ -41,12 +43,15 @@ from .daily_life import (
     Recipe,
     RecurrenceRule,
     Reminder,
+    RescheduleProposal,
+    ScheduledBlock,
     ShoppingItem,
     ShoppingList,
     Task,
     TaskCategory,
     TaskStatus,
     Unit,
+    UnscheduledTask,
     WeeklyMenu,
 )
 from .finance import (

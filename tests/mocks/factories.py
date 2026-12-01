@@ -74,6 +74,13 @@ def make_events(user: User) -> list[CalendarEvent]:
     ]
 
 
+def make_conflicting_event(user: User) -> CalendarEvent:
+    """Reunión flexible que choca con la cita del dentista (10:00–11:00 + 15 min de margen)."""
+    return CalendarEvent(user_id=user.id, title="Reunión de equipo", event_type=EventType.WORK,
+                         time_range=TimeRange(start=local(2026, 12, 2, 10, 30),
+                                              end=local(2026, 12, 2, 11, 30)))
+
+
 def make_weekly_menu(user: User) -> WeeklyMenu:
     arepas = Recipe(name="Arepas con queso", servings=2, ingredients=[
         Ingredient(name="Harina de maíz", quantity=Decimal("300"), unit=Unit.GRAM,
