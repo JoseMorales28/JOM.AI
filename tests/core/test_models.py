@@ -1,7 +1,8 @@
 """Pruebas del esquema de datos unificado (Paso 1)."""
 
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -14,6 +15,7 @@ from jomai.core.models import (
     CalendarEvent,
     Candle,
     DailyContext,
+    DailyDeviceActivity,
     EngineName,
     EngineResult,
     Money,
@@ -56,8 +58,6 @@ def test_task_levels_are_bounded():
 
 
 def test_naive_datetime_rejected():
-    from datetime import datetime
-
     with pytest.raises(ValidationError):
         TimeRange(start=datetime(2026, 12, 1, 9), end=datetime(2026, 12, 1, 10))
 
@@ -187,3 +187,30 @@ def test_disconnect_preferences_default_off():
                 disconnect={"daytime_social_block_on_severe_deficit": True})
     assert User.model_validate_json(user.model_dump_json()) == user
     assert user.disconnect.daytime_social_block_on_severe_deficit is True
+
+
+# --- DailyDeviceActivity con cambio de horario (DST): se compara en tiempo real -----
+
+NY = ZoneInfo("America/New_York")
+
+
+def _ny(y: int, m: int, d: int, hh: int, mm: int = 0, fold: int = 0) -> datetime:
+    return datetime(y, m, d, hh, mm, tzinfo=NY, fold=fold)
+
+
+def _activity(first: datetime, last: datetime) -> DailyDeviceActivity:
+    return DailyDeviceActivity(user_id=f.make_user().id, activity_date=date(2026, 11, 1),
+                               first_interaction_at=first, last_interaction_at=last,
+                               screen_time_minutes=30)
+
+
+def test_device_activity_inside_repeated_hour_is_valid():
+    # 1/11/2026: 01:30 EDT (05:30Z) → 01:15 EST (06:15Z) son 45 min reales.
+    activity = _activity(_ny(2026, 11, 1, 1, 30), _ny(2026, 11, 1, 1, 15, fold=1))
+    assert activity.last_interaction_at.fold == 1
+
+
+def test_device_activity_reversed_in_repeated_hour_rejected():
+    # 01:15 EST (06:15Z) → 01:30 EDT (05:30Z): en hora de pared «avanza», en tiempo real no.
+    with pytest.raises(ValidationError):
+        _activity(_ny(2026, 11, 1, 1, 15, fold=1), _ny(2026, 11, 1, 1, 30))
