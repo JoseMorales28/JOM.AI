@@ -51,8 +51,10 @@ dinero.
 `class RateTable(rates: list[ExchangeRate])` con
 `convert(money: Money, to: str, on: date, source: RateSource) -> Money | None`:
 - Misma moneda, o USD↔USDT ⇒ 1:1.
-- Todo lo demás pasa por VES. Tasa del dólar según fuente: BCV→`USD`, PARALLEL→`USD`, BINANCE_P2P→`USDT`.
-  EUR siempre con BCV `EUR` (única fuente con euro).
+- VES ↔ dólar con la fuente elegida: BCV→`USD`, PARALLEL→`USD`, BINANCE_P2P→`USDT`.
+- EUR ↔ dólar con el cruce oficial BCV (`EUR/VES ÷ USD/VES`), con cualquier fuente; EUR ↔ VES pasa
+  por ese cruce y luego por el dólar de la fuente elegida. *(Ajuste tras la revisión final: antes el
+  euro se infravaloraba 17–23 % con paralelo/Binance.)*
 - Se usa la tasa más reciente con `effective_date ≤ on`. Sin tasa ⇒ `None`.
 - Resultado redondeado a 2 decimales (ROUND_HALF_UP).
 
