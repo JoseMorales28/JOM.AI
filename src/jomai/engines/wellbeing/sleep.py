@@ -5,7 +5,7 @@ horaria registrada del usuario. Ver
 ``docs/superpowers/specs/2026-12-01-motor2-sueno-desconexion-design.md`` §6.1.
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
@@ -38,6 +38,9 @@ HIGH_SCREEN_MINUTES = 360.0
 HIGH_DISTRACTING_MINUTES = 180.0
 SCREEN_SEVERITY_MINUTES = 720.0
 SUGGESTED_ENERGY = {SleepQuality.DEFICIT: 2, SleepQuality.SEVERE_DEFICIT: 1}
+
+MAX_PLAUSIBLE_NIGHT_HOURS = 14.0
+"""Una «noche» más larga suele ser un día sin teléfono: se omite en vez de contarla como sueño."""
 
 MINUTES_PER_DAY = 24 * 60
 
@@ -81,19 +84,20 @@ def _assess_night(
 ) -> SleepAssessment:
     tz = ZoneInfo(ctx.user.regional.timezone)
     prefs = ctx.user.sleep
-    hours = round((wake - start).total_seconds() / 3600, 2)
+    elapsed = wake.astimezone(UTC) - start.astimezone(UTC)  # tiempo real, también con DST
+    hours = round(elapsed.total_seconds() / 3600, 2)
     debt = round(prefs.target_sleep_hours - hours, 2)
 
     window_start = day.activity_date - timedelta(days=ROLLING_DAYS - 1)
     recent = [a.sleep_debt_hours for a in previous if a.night_of >= window_start]
     rolling = round(max(0.0, sum(recent) + debt), 2)
 
-    midpoint = _minute_of_day(start + (wake - start) / 2)
+    midpoint = _minute_of_day((start.astimezone(UTC) + elapsed / 2).astimezone(tz))
     gap = _circular_gap_hours(midpoint, _target_midpoint(ctx))
     alignment = max(0.0, 1 - gap / ALIGNMENT_ZERO_HOURS)
 
     target_bed = target_bedtime_at(day.activity_date, prefs.target_bedtime, tz)
-    late = max(0.0, (start - target_bed).total_seconds() / 60)
+    late = max(0.0, (start.astimezone(UTC) - target_bed.astimezone(UTC)).total_seconds() / 60)
 
     score = (
         W_DURATION * min(hours / prefs.target_sleep_hours, 1.0)
@@ -140,7 +144,7 @@ def _signals(
     if day.screen_time_minutes > HIGH_SCREEN_MINUTES or distracting > HIGH_DISTRACTING_MINUTES:
         signals.append(make_signal(
             ctx, EngineName.WELLBEING, SignalType.HIGH_SCREEN_TIME,
-            round(min(day.screen_time_minutes / SCREEN_SEVERITY_MINUTES, 1.0), 4), [day.id],
+            round(min(day.screen_time_minutes / SCREEN_SEVERITY_MINUTES, 1.0), 4), [latest.id],
             {"activity_date": day.activity_date.isoformat(),
              "screen_time_minutes": day.screen_time_minutes,
              "distracting_minutes": distracting},
@@ -148,18 +152,47 @@ def _signals(
     return signals
 
 
+def _merge_devices(records: list[DailyDeviceActivity]) -> DailyDeviceActivity:
+    """Une la telemetría de varios dispositivos del mismo día (independiente del orden)."""
+    records = sorted(records, key=lambda d: (d.platform, str(d.id)))
+    if len(records) == 1:
+        return records[0]
+    pickups = [d.pickups for d in records if d.pickups is not None]
+    return records[0].model_copy(update={
+        "first_interaction_at": min(d.first_interaction_at for d in records),
+        "last_interaction_at": max(d.last_interaction_at for d in records),
+        "screen_time_minutes": min(sum(d.screen_time_minutes for d in records), MINUTES_PER_DAY),
+        "pickups": sum(pickups) if pickups else None,
+        "app_usage": [u for d in records for u in d.app_usage],
+    }, deep=True)
+
+
 def assess_sleep(
     ctx: DailyContext, activity: list[DailyDeviceActivity]
 ) -> EngineResult[list[SleepAssessment]]:
-    """Evalúa cada noche que la telemetría permite estimar y emite señales de la última."""
+    """Evalúa cada noche que la telemetría permite estimar.
+
+    Las señales solo se emiten si la noche más reciente es la de ayer (``ctx.today − 1``);
+    la telemetría posterior a ``ctx.today`` se ignora.
+    """
     tz = ZoneInfo(ctx.user.regional.timezone)
-    by_date = {d.activity_date: d for d in activity}
+    warnings: list[str] = []
+    grouped: dict[date, list[DailyDeviceActivity]] = {}
+    future = 0
+    for record in activity:
+        if record.activity_date > ctx.today:
+            future += 1
+            continue
+        grouped.setdefault(record.activity_date, []).append(record)
+    if future:
+        warnings.append(f"Se ignoraron {future} registro(s) de telemetría posteriores a "
+                        f"{ctx.today}.")
+    by_date = {d: _merge_devices(records) for d, records in grouped.items()}
     days = sorted(by_date.values(), key=lambda d: d.activity_date)
     last_date = days[-1].activity_date if days else None
 
     assessments: list[SleepAssessment] = []
     source_day: dict[date, DailyDeviceActivity] = {}
-    warnings: list[str] = []
     for day in days:
         following = by_date.get(day.activity_date + timedelta(days=1))
         if following is None:
@@ -173,12 +206,22 @@ def assess_sleep(
             warnings.append(f"Noche del {day.activity_date} incoherente (despertar antes de "
                             "acostarse); se omite.")
             continue
+        hours = (wake.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 3600
+        if hours > MAX_PLAUSIBLE_NIGHT_HOURS:
+            warnings.append(f"Noche del {day.activity_date} de {hours:.1f} h: probablemente un "
+                            "periodo sin usar el teléfono, no sueño; se omite.")
+            continue
         assessments.append(_assess_night(ctx, day, start, wake, assessments))
         source_day[day.activity_date] = day
 
-    signals = (
-        _signals(ctx, assessments[-1], source_day[assessments[-1].night_of]) if assessments else []
-    )
+    signals: list[Signal] = []
+    if assessments:
+        latest = assessments[-1]
+        if latest.night_of == ctx.today - timedelta(days=1):
+            signals = _signals(ctx, latest, source_day[latest.night_of])
+        else:
+            warnings.append(f"Telemetría desactualizada: la última noche evaluable es la del "
+                            f"{latest.night_of}; no se emiten señales para hoy.")
     return EngineResult[list[SleepAssessment]](
         engine=EngineName.WELLBEING, user_id=ctx.user.id, data=assessments,
         signals=signals, warnings=warnings,

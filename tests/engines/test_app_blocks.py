@@ -97,3 +97,31 @@ def test_rule_ids_deterministic(ctx, assessment):
     a = adjust_app_blocks(ctx, assessment, []).data
     b = adjust_app_blocks(ctx, assessment, []).data
     assert a == b
+
+
+# --- Correcciones de la revisión final ---------------------------------------
+
+
+def test_after_midnight_bedtime_uses_next_weekday(ctx, assessment):
+    owl = ctx.user.model_copy(update={"sleep": ctx.user.sleep.model_copy(
+        update={"target_bedtime": time(1, 0), "target_wake_time": time(8, 0)})})
+    [rule] = adjust_app_blocks(ctx.model_copy(update={"user": owl}), assessment, []).data
+    assert rule.window == TimeOfDayWindow(start=time(0, 30), end=time(8, 0))
+    assert rule.days_of_week == [2]  # la ventana empieza el miércoles 02/12 a las 00:30
+    assert rule.valid_until == f.local(2026, 12, 2, 8)
+
+
+def test_rerun_same_day_is_idempotent(ctx, assessment):
+    c = _with_toggle(ctx)
+    first = adjust_app_blocks(c, _severe(assessment), []).data
+    second = adjust_app_blocks(c, _severe(assessment), first).data
+    assert len({r.id for r in second}) == len(second)
+    assert second == first
+
+
+def test_reason_uses_rolling_debt_when_night_had_surplus(ctx, assessment):
+    rested_but_indebted = assessment.model_copy(update={
+        "quality": SleepQuality.SEVERE_DEFICIT, "sleep_debt_hours": -1.5,
+        "rolling_debt_7d_hours": 10.5})
+    [rule] = adjust_app_blocks(ctx, rested_but_indebted, []).data
+    assert "-1.5" not in rule.reason and "10.5 h" in rule.reason
