@@ -9,8 +9,10 @@
 Ver ``docs/superpowers/specs/2026-12-01-motor1-vida-diaria-design.md`` §6.2.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
@@ -52,6 +54,9 @@ SEVERITY_RISK_HIGH = 0.7
 REASON_NO_GAP = "no hay hueco suficiente"
 REASON_AFTER_DEADLINE = "no cabe antes de la fecha límite"
 REASON_DAY_OVER = "el día ya terminó"
+
+ID_NAMESPACE = uuid.UUID("6b1f3c2e-7d4a-4e0b-9a51-2f6c8d0e1a37")
+"""Espacio para ids deterministas (uuid5): mismas entradas → mismos ids."""
 
 
 # ---------------------------------------------------------------------------
@@ -160,14 +165,25 @@ class _Slot:
     def occupancy(self) -> Interval:
         return self.start - self.buffer, self.end + self.buffer
 
-    @property
-    def movable(self) -> bool:
-        return self.event.is_flexible and not self.event.is_critical
+    def movable(self, now: datetime) -> bool:
+        """Flexible, no crítico y todavía no empezado (lo pasado o en curso no se mueve)."""
+        return self.event.is_flexible and not self.event.is_critical and self.start >= now
 
 
-def _signal(ctx: DailyContext, kind: SignalType, severity: float, ids: list, payload: dict) -> Signal:
-    return Signal(user_id=ctx.user.id, source=EngineName.DAILY_LIFE, type=kind,
-                  severity=severity, related_entity_ids=ids, payload=payload)
+def _stable_id(*parts: object) -> uuid.UUID:
+    return uuid.uuid5(ID_NAMESPACE, "|".join(str(p) for p in parts))
+
+
+def _signal(
+    ctx: DailyContext,
+    kind: SignalType,
+    severity: float,
+    ids: list[uuid.UUID],
+    payload: dict[str, Any],
+) -> Signal:
+    return Signal(id=_stable_id(kind, *ids, ctx.now.isoformat()), user_id=ctx.user.id,
+                  source=EngineName.DAILY_LIFE, type=kind, severity=severity,
+                  emitted_at=ctx.now, related_entity_ids=ids, payload=payload)
 
 
 def _find_event_slot(slot: _Slot, others: list[_Slot], window: TimeRange | None) -> Interval | None:
@@ -191,7 +207,7 @@ def _resolve_events(
 ) -> tuple[list[_Slot], list[Signal]]:
     full = _full_window(ctx)
     todays = [e for e in events if _overlaps((e.time_range.start, e.time_range.end), full)]
-    todays.sort(key=lambda e: (e.time_range.start, e.title))
+    todays.sort(key=lambda e: (e.time_range.start, e.title, str(e.id)))
     slots = [_Slot(e, e.time_range.start, e.time_range.end) for e in todays]
     signals: list[Signal] = []
 
@@ -199,8 +215,14 @@ def _resolve_events(
         for earlier in slots[:i]:
             if not _overlaps(current.occupancy, earlier.occupancy):
                 continue
+            if current.end <= ctx.now and earlier.end <= ctx.now:
+                continue  # conflicto ya pasado: nada que proponer ni avisar
             # Se mueve el movible; si ambos lo son, el que empieza más tarde (current).
-            mover = current if current.movable else earlier if earlier.movable else None
+            mover = (
+                current if current.movable(ctx.now)
+                else earlier if earlier.movable(ctx.now)
+                else None
+            )
             other = earlier if mover is current else current
             ids = [current.event.id, earlier.event.id]
             if mover is None:
@@ -222,6 +244,7 @@ def _resolve_events(
                 continue
             mover.start, mover.end = new
             mover.proposal = RescheduleProposal(
+                id=_stable_id(mover.event.id, new[0].isoformat()),
                 event_id=mover.event.id,
                 original=mover.event.time_range,
                 proposed=TimeRange(start=new[0], end=new[1]),
@@ -351,7 +374,16 @@ def plan_day(
         blocks.append(ScheduledBlock(kind=BlockKind.TASK, ref_id=task.id, title=task.title,
                                      time_range=TimeRange(start=placed[0], end=placed[1])))
 
-    blocks.sort(key=lambda b: (b.time_range.start, b.title))
+    # Tareas que el usuario ya había diferido: no se colocan, pero sí avisan si vencen pronto.
+    for task in tasks:
+        if task.status == TaskStatus.DEFERRED:
+            reason = task.deferred_reason or "tarea diferida por el usuario"
+            unscheduled.append(UnscheduledTask(task_id=task.id, title=task.title, reason=reason))
+            risk = _deadline_risk(ctx, task, reason)
+            if risk:
+                signals.append(risk)
+
+    blocks.sort(key=lambda b: (b.time_range.start, b.title, str(b.ref_id)))
     plan = DayPlan(
         user_id=ctx.user.id,
         day=ctx.today,

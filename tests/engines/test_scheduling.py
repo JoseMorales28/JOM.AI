@@ -10,6 +10,7 @@ from jomai.core.models import (
     SignalType,
     Task,
     TaskCategory,
+    TaskStatus,
     TimeRange,
 )
 from jomai.engines.daily_life import plan_day
@@ -189,3 +190,72 @@ def test_deferred_due_soon_raises_risk(ctx, user):
     risks = {s.related_entity_ids[0]: s.severity for s in _signals(result, SignalType.DEADLINE_RISK)}
     assert risks == {tasks[1].id: 0.7}
     assert tasks[1].id in {u.task_id for u in result.data.unscheduled}
+
+
+# --- Correcciones de la revisión final ---------------------------------------
+
+
+def test_past_conflict_ignored(ctx, user):
+    noon = ctx.model_copy(update={"now": f.local(2026, 12, 2, 12)})
+    meeting = f.make_conflicting_event(user)
+    result = plan_day(noon, f.make_tasks(user), [*f.make_events(user), meeting])
+    assert result.data.proposals == []
+    assert _signals(result, SignalType.SCHEDULE_CONFLICT) == []
+    block = _block(result.data, "Reunión de equipo")
+    assert block.time_range == meeting.time_range and not block.is_proposed
+    assert _task_range(result.data, "Entregar informe trimestral")[0] == f.local(2026, 12, 2, 12)
+
+
+def test_in_progress_event_not_moved(ctx, user):
+    now = ctx.model_copy(update={"now": f.local(2026, 12, 2, 10, 45)})
+    meeting = f.make_conflicting_event(user)  # 10:30–11:30, ya empezó
+    review = CalendarEvent(user_id=user.id, title="Revisión crítica", is_critical=True,
+                           time_range=TimeRange(start=f.local(2026, 12, 2, 11),
+                                                end=f.local(2026, 12, 2, 12)))
+    result = plan_day(now, [], [meeting, review])
+    assert result.data.proposals == []
+    conflicts = _signals(result, SignalType.SCHEDULE_CONFLICT)
+    assert [s.severity for s in conflicts] == [0.8]
+
+
+def test_runs_are_reproducible(ctx, user):
+    events = [*f.make_events(user), f.make_conflicting_event(user)]
+    a = plan_day(ctx, f.make_tasks(user), events)
+    b = plan_day(ctx, f.make_tasks(user), events)
+    assert a.data.proposals == b.data.proposals
+    assert a.signals == b.signals
+    assert all(s.emitted_at == ctx.now for s in a.signals)
+
+
+def test_ties_do_not_depend_on_input_order(ctx, user):
+    twins = [Task(user_id=user.id, title="Llamar al banco", estimated_minutes=30) for _ in range(3)]
+    forward = plan_day(ctx, twins, []).data.blocks
+    backward = plan_day(ctx, list(reversed(twins)), []).data.blocks
+    assert [b.ref_id for b in forward] == [b.ref_id for b in backward]
+
+
+def test_user_deferred_task_due_soon_raises_risk(ctx, user):
+    deferred = Task(user_id=user.id, title="Renovar pasaporte", status=TaskStatus.DEFERRED,
+                    due_at=f.local(2026, 12, 2, 10))
+    result = plan_day(ctx, [deferred], [])
+    risks = _signals(result, SignalType.DEADLINE_RISK)
+    assert [(s.related_entity_ids, s.severity) for s in risks] == [([deferred.id], 1.0)]
+    assert deferred.id in {u.task_id for u in result.data.unscheduled}
+
+
+def test_task_placed_after_midnight(ctx, user):
+    owl = user.model_copy(update={"sleep": user.sleep.model_copy(update={"target_bedtime": time(1, 0)})})
+    late = ctx.model_copy(update={"user": owl, "now": f.local(2026, 12, 2, 23, 50)})
+    task = Task(user_id=user.id, title="Responder correos", estimated_minutes=30)
+    plan = plan_day(late, [task], []).data
+    assert _task_range(plan, "Responder correos") == (f.local(2026, 12, 2, 23, 50),
+                                                      f.local(2026, 12, 3, 0, 20))
+
+
+def test_due_at_in_utc_respected_by_plan(ctx, user):
+    from datetime import UTC
+
+    urgent = Task(user_id=user.id, title="Preparar maleta", estimated_minutes=120,
+                  due_at=f.local(2026, 12, 2, 8).astimezone(UTC))
+    plan = plan_day(ctx, [urgent], []).data
+    assert [u.reason for u in plan.unscheduled] == ["no cabe antes de la fecha límite"]

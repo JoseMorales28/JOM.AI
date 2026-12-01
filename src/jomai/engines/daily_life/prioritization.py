@@ -69,7 +69,7 @@ def score_task(task: Task, ctx: DailyContext, weights: PriorityWeights) -> float
 
 def _sort_key(task: Task) -> tuple:
     due = task.due_at.timestamp() if task.due_at else float("inf")
-    return (-(task.priority_score or 0.0), due, task.title)
+    return (-(task.priority_score or 0.0), due, task.title, str(task.id))
 
 
 def prioritize_tasks(

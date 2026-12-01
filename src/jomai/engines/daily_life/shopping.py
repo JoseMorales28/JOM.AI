@@ -56,8 +56,10 @@ QUANTUM = Decimal("0.001")
 
 
 def _clean(quantity: Decimal) -> Decimal:
-    """Redondea a 3 decimales y quita ceros sobrantes sin notación científica."""
+    """Redondea a 3 decimales (mínimo 0.001) y quita ceros sobrantes sin notación científica."""
     q = quantity.quantize(QUANTUM, rounding=ROUND_HALF_UP).normalize()
+    if q == 0 and quantity > 0:
+        return QUANTUM  # nunca 0: una pizca de azafrán sigue siendo algo que comprar
     return q.quantize(Decimal(1)) if q.as_tuple().exponent > 0 else q
 
 

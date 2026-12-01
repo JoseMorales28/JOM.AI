@@ -93,3 +93,9 @@ def test_empty_menu_warns(ctx, user):
     result = build_shopping_list(ctx, menu)
     assert result.data.items == []
     assert len(result.warnings) == 1
+
+
+def test_tiny_quantity_does_not_crash(ctx, user):
+    saffron = Ingredient(name="Azafrán", quantity=Decimal("0.0004"), unit=Unit.GRAM)
+    assert _rows(build_shopping_list(ctx, _menu(user, saffron)).data) == [
+        ("azafrán", Decimal("0.001"), Unit.GRAM)]
