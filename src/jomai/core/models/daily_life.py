@@ -8,7 +8,16 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from .base import Entity, JomModel, Level, Score, TimeRange, UserOwned, Weekday
+from .base import (
+    ApprovalStatus,
+    Entity,
+    JomModel,
+    Level,
+    Score,
+    TimeRange,
+    UserOwned,
+    Weekday,
+)
 
 # ---------------------------------------------------------------------------
 # Tareas y recordatorios
@@ -209,3 +218,54 @@ class ShoppingList(UserOwned):
     week_start: date
     items: list[ShoppingItem] = Field(default_factory=list)
     generated_from_menu_id: uuid.UUID | None = None
+
+
+# ---------------------------------------------------------------------------
+# Plan del día (salida del agendador del Motor 1)
+# ---------------------------------------------------------------------------
+
+
+class BlockKind(StrEnum):
+    TASK = "task"
+    EVENT = "event"
+
+
+class ScheduledBlock(JomModel):
+    """Bloque ocupado del día: una tarea colocada o un evento de agenda."""
+
+    kind: BlockKind
+    ref_id: uuid.UUID = Field(description="Id de la Task o del CalendarEvent.")
+    title: str
+    time_range: TimeRange
+    is_proposed: bool = Field(
+        default=False,
+        description="True si el evento aparece en una hora propuesta pendiente de aprobación.",
+    )
+
+
+class RescheduleProposal(JomModel):
+    """Propuesta de mover un evento flexible; nunca se aplica sin aprobación."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    event_id: uuid.UUID
+    original: TimeRange
+    proposed: TimeRange
+    reason: str = Field(min_length=1)
+    status: ApprovalStatus = ApprovalStatus.PENDING
+
+
+class UnscheduledTask(JomModel):
+    """Tarea que no pudo colocarse en el día, con el motivo."""
+
+    task_id: uuid.UUID
+    title: str
+    reason: str = Field(min_length=1)
+
+
+class DayPlan(UserOwned):
+    """Plan del día sin solapamientos: eventos + tareas en huecos libres."""
+
+    day: date
+    blocks: list[ScheduledBlock] = Field(default_factory=list)
+    unscheduled: list[UnscheduledTask] = Field(default_factory=list)
+    proposals: list[RescheduleProposal] = Field(default_factory=list)

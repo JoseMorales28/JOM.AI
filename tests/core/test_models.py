@@ -148,3 +148,32 @@ def test_models_round_trip_json():
     for obj in [user, *f.make_tasks(user), f.make_weekly_menu(user), *f.make_transactions(user)]:
         again = type(obj).model_validate_json(obj.model_dump_json())
         assert again == obj
+
+
+def test_day_plan_models():
+    from jomai.core.models import (
+        BlockKind,
+        DayPlan,
+        RescheduleProposal,
+        ScheduledBlock,
+        UnscheduledTask,
+    )
+
+    user = f.make_user()
+    task = f.make_tasks(user)[0]
+    event = f.make_events(user)[1]
+    block = ScheduledBlock(kind=BlockKind.TASK, ref_id=task.id, title=task.title,
+                           time_range=TimeRange(start=f.local(2026, 12, 2, 12),
+                                                end=f.local(2026, 12, 2, 14)))
+    proposal = RescheduleProposal(
+        event_id=event.id, original=event.time_range,
+        proposed=TimeRange(start=f.local(2026, 12, 2, 19), end=f.local(2026, 12, 2, 20)),
+        reason="Choca con otro evento",
+    )
+    pending = UnscheduledTask(task_id=task.id, title=task.title, reason="no hay hueco suficiente")
+    plan = DayPlan(user_id=user.id, day=date(2026, 12, 2), blocks=[block],
+                   unscheduled=[pending], proposals=[proposal])
+
+    assert proposal.status == ApprovalStatus.PENDING
+    assert block.is_proposed is False
+    assert DayPlan.model_validate_json(plan.model_dump_json()) == plan
