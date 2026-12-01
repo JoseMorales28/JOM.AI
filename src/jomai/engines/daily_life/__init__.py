@@ -2,5 +2,12 @@
 
 from .prioritization import LOW_ENERGY_REASON, PriorityWeights, prioritize_tasks
 from .scheduling import plan_day
+from .shopping import build_shopping_list
 
-__all__ = ["LOW_ENERGY_REASON", "PriorityWeights", "plan_day", "prioritize_tasks"]
+__all__ = [
+    "LOW_ENERGY_REASON",
+    "PriorityWeights",
+    "build_shopping_list",
+    "plan_day",
+    "prioritize_tasks",
+]
