@@ -1,6 +1,6 @@
 """Motor 2 — Bienestar digital, sueño y desconexión."""
 
-from datetime import date
+from datetime import UTC, date
 from enum import StrEnum
 from typing import Self
 
@@ -53,6 +53,10 @@ class DailyDeviceActivity(UserOwned):
     Convención: ``activity_date`` es el día local del usuario. El Motor 2
     estima la noche emparejando ``last_interaction_at`` del día D con
     ``first_interaction_at`` del día D+1.
+
+    El orden se valida en tiempo real (UTC): Python compara en hora de pared dos
+    ``datetime`` con el mismo ``ZoneInfo`` e ignora ``fold``, lo que falla en la hora
+    repetida del cambio de horario (p. ej. 01:30 EDT → 01:15 EST son 45 min reales).
     """
 
     activity_date: date
@@ -65,7 +69,7 @@ class DailyDeviceActivity(UserOwned):
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
-        if self.last_interaction_at < self.first_interaction_at:
+        if self.last_interaction_at.astimezone(UTC) < self.first_interaction_at.astimezone(UTC):
             raise ValueError("last_interaction_at no puede ser anterior a first_interaction_at")
         return self
 
