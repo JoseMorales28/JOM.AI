@@ -1,6 +1,6 @@
 """Motor 2 — Bienestar digital, sueño y desconexión."""
 
-from datetime import date
+from datetime import UTC, date
 from enum import StrEnum
 from typing import Self
 
@@ -65,7 +65,10 @@ class DailyDeviceActivity(UserOwned):
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
-        if self.last_interaction_at < self.first_interaction_at:
+        # En UTC: con el mismo ZoneInfo Python compara en hora de pared e ignora el
+        # cambio de horario (01:30 EDT → 01:15 EST son 45 min reales, no −15).
+        first = self.first_interaction_at.astimezone(UTC)
+        if self.last_interaction_at.astimezone(UTC) < first:
             raise ValueError("last_interaction_at no puede ser anterior a first_interaction_at")
         return self
 

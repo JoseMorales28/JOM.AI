@@ -72,6 +72,27 @@ def test_time_range_order_and_overlap():
         TimeRange(start=f.local(2026, 12, 2, 10), end=f.local(2026, 12, 2, 9))
 
 
+def _device_day(first, last):
+    from jomai.core.models import DailyDeviceActivity
+
+    return DailyDeviceActivity(user_id=f.make_user().id, activity_date=date(2026, 11, 1),
+                               first_interaction_at=first, last_interaction_at=last,
+                               screen_time_minutes=10)
+
+
+def test_device_activity_order_uses_real_time():
+    """1/11/2026 en Nueva York: la 01:xx se repite (EDT, luego EST)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    edt_0130 = datetime(2026, 11, 1, 1, 30, tzinfo=ny)          # 05:30Z
+    est_0115 = datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)  # 06:15Z
+    _device_day(edt_0130, est_0115)  # 45 min reales: válido
+    with pytest.raises(ValidationError):
+        _device_day(est_0115, edt_0130)  # la última interacción es anterior a la primera
+
+
 def test_critical_event_is_never_flexible():
     user = f.make_user()
     ev = CalendarEvent(user_id=user.id, title="Cirugía", is_critical=True, is_flexible=True,
