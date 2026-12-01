@@ -177,3 +177,13 @@ def test_day_plan_models():
     assert proposal.status == ApprovalStatus.PENDING
     assert block.is_proposed is False
     assert DayPlan.model_validate_json(plan.model_dump_json()) == plan
+
+
+def test_disconnect_preferences_default_off():
+    from jomai.core.models import User
+
+    assert f.make_user().disconnect.daytime_social_block_on_severe_deficit is False
+    user = User(name="Ana", email="ana@example.com",
+                disconnect={"daytime_social_block_on_severe_deficit": True})
+    assert User.model_validate_json(user.model_dump_json()) == user
+    assert user.disconnect.daytime_social_block_on_severe_deficit is True

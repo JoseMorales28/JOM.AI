@@ -90,7 +90,7 @@ jom.ai/
 | Motor | Entradas | Salidas | Señales que emite |
 |---|---|---|---|
 | 1 Vida diaria | `Task`, `Reminder`, `CalendarEvent`, `WeeklyMenu` | tareas con `priority_score`, `DayPlan` (agenda sin solapes + tareas en huecos + `RescheduleProposal` pendientes), `ShoppingList` | `SCHEDULE_CONFLICT`, `DEADLINE_RISK` |
-| 2 Bienestar | `DailyDeviceActivity`, `SleepPreferences`, `RegionalSettings` | `SleepAssessment`, `AppBlockRule` (auto) | `SLEEP_DEFICIT`, `HIGH_SCREEN_TIME`, `LOW_ENERGY` |
+| 2 Bienestar | `DailyDeviceActivity`, `SleepPreferences`, `RegionalSettings`, `DisconnectPreferences` | `SleepAssessment`, `AppBlockRule` (auto) | `SLEEP_DEFICIT`, `HIGH_SCREEN_TIME`, `LOW_ENERGY` |
 | 3 Finanzas | `Transaction`, `Budget`, `ReportRequest` | transacciones clasificadas, `MonthlySummary`, `GeneratedReport` | `BUDGET_OVERRUN`, `UNUSUAL_EXPENSE` |
 | 4 Mercado | `Candle[]`, `WatchlistItem` | `PatternDetection`, `IndicatorSnapshot`, `TradeAlert` | `TRADE_ALERT` |
 | 5 Comunicación | `IncomingMessage` | `MessageClassification`, `DraftReply` | `URGENT_MESSAGE` |

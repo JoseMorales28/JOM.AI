@@ -18,8 +18,8 @@ backend)**: todo se prueba con datos simulados antes de construir interfaces.
 | Paso | Módulo | Estado |
 |---|---|---|
 | 1 | Estructura + modelos de datos unificados | ✅ Aprobado |
-| 2 | Motor 1 — Vida diaria: priorización ponderada de tareas (urgencia, impacto, fecha límite, energía), agenda sin solapamientos, menú semanal → lista de compras consolidada | 🔍 En revisión (PR) |
-| 3 | Motor 2 — Sueño y desconexión: rendimiento de sueño con telemetría del dispositivo + zona horaria; ajuste automático de bloqueo de apps ante déficit | ⏳ |
+| 2 | Motor 1 — Vida diaria: priorización ponderada de tareas (urgencia, impacto, fecha límite, energía), agenda sin solapamientos, menú semanal → lista de compras consolidada | ✅ Aprobado |
+| 3 | Motor 2 — Sueño y desconexión: rendimiento de sueño con telemetría del dispositivo + zona horaria; ajuste automático de bloqueo de apps ante déficit | 🔍 En revisión (PR) |
 | 4 | Motor 3 — Finanzas: clasificador (fijo/variable/recurrente/extraordinario) + PDF Ejecutivo / Detallado / Comparativo | ⏳ |
 | 5 | Motor 4 — Velas OHLCV: Martillo, Envolventes, Doji, Estrellas + RSI y medias móviles, pocos falsos positivos | ⏳ |
 | 6 | Motor 5 — Email/WhatsApp: filtro de prioridad/spam + borradores para aprobación | ⏳ |

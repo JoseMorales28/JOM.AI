@@ -88,6 +88,7 @@ from .orchestrator import (
 )
 from .user import (
     Chronotype,
+    DisconnectPreferences,
     EnergyCheckIn,
     RegionalSettings,
     SleepPreferences,
