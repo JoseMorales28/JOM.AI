@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from jomai.core.models import (
     Budget,
     DailyContext,
+    DetailedReport,
     EngineName,
     EngineResult,
     ExchangeRate,
@@ -23,10 +24,13 @@ from jomai.core.models import (
     RateSource,
     ReportAlert,
     ReportAlertKind,
+    ReportGrouping,
+    ReportLine,
     ReportRequest,
     SignalType,
     Transaction,
     TransactionDirection,
+    TransactionGroup,
 )
 
 from .classifier import classify_transactions
@@ -165,5 +169,63 @@ def build_executive_report(
                    for n in ExpenseNature},
         top_categories=[c for c in s.by_category if c.total.amount > 0][:3],
         alerts=[a for _, a in budget_alerts] + unusual,
+    )
+    return _result(ctx, report, warnings)
+
+
+# ---------------------------------------------------------------------------
+# Detallado
+# ---------------------------------------------------------------------------
+
+
+def build_detailed_report(
+    ctx: DailyContext, request: ReportRequest, transactions: list[Transaction],
+    budgets: list[Budget], rates: list[ExchangeRate],
+) -> EngineResult[DetailedReport]:
+    """Gastos del mes agrupados por categoría, comercio o día, con monto original y convertido."""
+    source, classified, warnings = _prepare(ctx, request, transactions, rates)
+    cur, period, group_by = request.currency, request.period, request.group_by
+    summary = _summarize(ctx, request, classified.data, budgets, rates, period, source,
+                         warnings).data
+    limits = {c.category: c.budget_limit for c in summary.by_category}
+    table = RateTable(rates)
+
+    groups: dict[str, list[ReportLine]] = {}
+    for tx in _period_expenses(ctx, classified.data, period):
+        if request.nature_filter is not None and tx.nature != request.nature_filter:
+            continue
+        day = _local_day(ctx, tx)
+        converted = table.convert(tx.amount, cur, day, source)
+        if converted is None:
+            continue  # el aviso de tasa ya lo da summarize_month
+        if group_by == ReportGrouping.CATEGORY:
+            key = (tx.category or ExpenseCategory.OTHER).value
+        elif group_by == ReportGrouping.MERCHANT:
+            key = tx.merchant or tx.description
+        else:
+            key = day.isoformat()
+        groups.setdefault(key, []).append(
+            ReportLine(transaction=tx, amount=_money(converted.amount, cur)))
+
+    built = [
+        TransactionGroup(
+            key=key, total=_money(sum((line.amount.amount for line in lines), Decimal(0)), cur),
+            transaction_count=len(lines), lines=lines,
+            budget_limit=limits.get(ExpenseCategory(key))
+            if group_by == ReportGrouping.CATEGORY else None)
+        for key, lines in groups.items()
+    ]
+    if group_by == ReportGrouping.DATE:
+        built.sort(key=lambda g: g.key)
+    elif group_by == ReportGrouping.CATEGORY:
+        built.sort(key=lambda g: (-g.total.amount, _CATEGORY_RANK[ExpenseCategory(g.key)]))
+    else:
+        built.sort(key=lambda g: (-g.total.amount, g.key))
+
+    report = DetailedReport(
+        user_id=ctx.user.id, period=period, currency=cur, rate_source=source,
+        group_by=group_by, nature_filter=request.nature_filter,
+        total=_money(sum((g.total.amount for g in built), Decimal(0)), cur),
+        transaction_count=sum(g.transaction_count for g in built), groups=built,
     )
     return _result(ctx, report, warnings)

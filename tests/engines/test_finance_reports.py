@@ -13,12 +13,13 @@ from jomai.core.models import (
     ExpenseNature,
     Money,
     RateSource,
+    ReportGrouping,
     ReportRequest,
     ReportType,
     SignalType,
     Transaction,
 )
-from jomai.engines.finance.reports import build_executive_report
+from jomai.engines.finance.reports import build_detailed_report, build_executive_report
 from tests.mocks import factories as f
 
 
@@ -139,3 +140,57 @@ def test_wrong_user_raises(ctx, user):
     with pytest.raises(ValueError):
         build_executive_report(ctx, request, f.make_finance_history(user), f.make_budgets(user),
                                f.make_exchange_rates())
+
+
+# --- Detallado ---------------------------------------------------------------
+
+
+def test_detailed_by_category(ctx, user):
+    r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED).data
+    assert (r.total.amount, r.transaction_count) == (D("917.29"), 9)
+    assert [g.key for g in r.groups] == ["groceries", "housing", "dining", "utilities",
+                                         "transport", "subscriptions"]
+    groceries = r.groups[0]
+    assert (groceries.total.amount, groceries.transaction_count, groceries.budget_limit.amount) == (
+        D("430.30"), 3, D("300.00"))
+    madeirense = next(line for line in groceries.lines
+                      if line.transaction.description == "Compra Central Madeirense")
+    assert (madeirense.transaction.amount.amount, madeirense.transaction.amount.currency,
+            madeirense.amount.amount) == (D(12600), "VES", D("60.00"))
+    assert [line.transaction.occurred_at.day for line in groceries.lines] == [3, 8, 20]
+    assert r.groups[1].budget_limit is None  # vivienda no tiene presupuesto
+
+
+def test_detailed_by_merchant(ctx, user):
+    r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED,
+             group_by=ReportGrouping.MERCHANT).data
+    gama = r.groups[0]
+    assert (gama.key, gama.total.amount, len(gama.lines)) == ("Gama", D("370.30"), 2)
+    assert "Alquiler noviembre" in [g.key for g in r.groups]  # sin comercio: la descripción
+    assert all(g.budget_limit is None for g in r.groups)
+
+
+def test_detailed_by_date(ctx, user):
+    r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED,
+             group_by=ReportGrouping.DATE).data
+    keys = [g.key for g in r.groups]
+    assert keys == sorted(keys) and keys[0] == "2026-11-01"
+    first = r.groups[0]
+    assert [(line.transaction.description, line.amount.amount) for line in first.lines] == [
+        ("Alquiler noviembre", D("350.00"))]
+    descriptions = {line.transaction.description for g in r.groups for line in g.lines}
+    assert "Transferencia a ahorro" not in descriptions and "Salario noviembre" not in descriptions
+
+
+def test_detailed_nature_filter(ctx, user):
+    r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED,
+             nature_filter=ExpenseNature.EXTRAORDINARY).data
+    assert (r.total.amount, r.transaction_count, len(r.groups), len(r.groups[0].lines)) == (
+        D("300.00"), 1, 1, 1)
+    assert r.nature_filter == ExpenseNature.EXTRAORDINARY
+
+
+def test_detailed_empty_month(ctx, user):
+    r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED,
+             period="2026-08").data
+    assert (r.groups, r.total.amount, r.transaction_count) == ([], D("0.00"), 0)
