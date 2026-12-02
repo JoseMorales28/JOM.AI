@@ -8,7 +8,10 @@ import pytest
 from pydantic import BaseModel
 
 from jomai.core.models import (
+    ComparisonReport,
     DailyContext,
+    DetailedReport,
+    ExecutiveReport,
     ExpenseCategory,
     ExpenseNature,
     Money,
@@ -19,7 +22,12 @@ from jomai.core.models import (
     SignalType,
     Transaction,
 )
-from jomai.engines.finance.reports import build_detailed_report, build_executive_report
+from jomai.engines.finance import (
+    build_comparison_report,
+    build_detailed_report,
+    build_executive_report,
+    build_report,
+)
 from tests.mocks import factories as f
 
 
@@ -194,3 +202,47 @@ def test_detailed_empty_month(ctx, user):
     r = _run(build_detailed_report, ctx, user, report_type=ReportType.DETAILED,
              period="2026-08").data
     assert (r.groups, r.total.amount, r.transaction_count) == ([], D("0.00"), 0)
+
+
+# --- Comparativo y despachador -----------------------------------------------
+
+
+def test_comparison_november(ctx, user):
+    res = _run(build_comparison_report, ctx, user, report_type=ReportType.MONTHLY_COMPARISON)
+    r = res.data
+    assert r.compared_months == ["2026-09", "2026-10"]  # agosto sin gasto: omitido
+    assert any("2026-08" in w for w in res.warnings)
+    assert (r.current_total.amount, r.average_previous_total.amount, r.total_change) == (
+        D("917.29"), D("563.04"), 0.6292)
+    assert [p.period for p in r.series] == ["2026-09", "2026-10", "2026-11"]
+    assert r.series[-1].by_nature[ExpenseNature.EXTRAORDINARY].amount == D("300.00")
+    assert [(c.category, c.change.amount) for c in r.by_category[:4]] == [
+        (ExpenseCategory.GROCERIES, D("341.55")), (ExpenseCategory.DINING, D("33.00")),
+        (ExpenseCategory.SHOPPING, D("-24.30")), (ExpenseCategory.TRANSPORT, D("4.00"))]
+    assert [c.category for c in r.by_category[4:]] == [
+        ExpenseCategory.HOUSING, ExpenseCategory.UTILITIES, ExpenseCategory.SUBSCRIPTIONS]
+    assert r.by_category[0].average_previous.amount == D("88.75")
+    assert r.biggest_change == r.by_category[0]
+
+
+def test_comparison_without_previous_months(ctx, user):
+    res = _run(build_comparison_report, ctx, user, report_type=ReportType.MONTHLY_COMPARISON,
+               period="2026-09")
+    r = res.data
+    assert r.compared_months == [] and [p.period for p in r.series] == ["2026-09"]
+    assert (r.average_previous_total, r.total_change, r.biggest_change) == (None, None, None)
+    assert {c.average_previous.amount for c in r.by_category} == {D("0.00")}
+    assert any("anteriores" in w for w in res.warnings)
+
+
+def test_comparison_crosses_year(ctx, user):
+    r = _run(build_comparison_report, ctx, user, report_type=ReportType.MONTHLY_COMPARISON,
+             period="2027-01").data
+    assert r.compared_months == ["2026-10", "2026-11"]  # diciembre sin datos
+
+
+def test_build_report_dispatches(ctx, user):
+    expected = {ReportType.EXECUTIVE: ExecutiveReport, ReportType.DETAILED: DetailedReport,
+                ReportType.MONTHLY_COMPARISON: ComparisonReport}
+    for report_type, model in expected.items():
+        assert isinstance(_run(build_report, ctx, user, report_type=report_type).data, model)

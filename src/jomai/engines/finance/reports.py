@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
     Budget,
+    CategoryChange,
+    ComparisonReport,
     DailyContext,
     DetailedReport,
     EngineName,
@@ -21,12 +23,14 @@ from jomai.core.models import (
     ExpenseNature,
     Money,
     MonthlySummary,
+    MonthPoint,
     RateSource,
     ReportAlert,
     ReportAlertKind,
     ReportGrouping,
     ReportLine,
     ReportRequest,
+    ReportType,
     SignalType,
     Transaction,
     TransactionDirection,
@@ -229,3 +233,87 @@ def build_detailed_report(
         transaction_count=sum(g.transaction_count for g in built), groups=built,
     )
     return _result(ctx, report, warnings)
+
+
+# ---------------------------------------------------------------------------
+# Comparativo
+# ---------------------------------------------------------------------------
+
+
+def _point(summary: MonthlySummary, currency: str) -> MonthPoint:
+    return MonthPoint(
+        period=summary.period, total_expenses=_money(summary.total_expenses.amount, currency),
+        by_nature={n: _money(summary.by_nature[n].amount if n in summary.by_nature
+                             else Decimal(0), currency) for n in ExpenseNature})
+
+
+def _spent_by_category(summary: MonthlySummary) -> dict[ExpenseCategory, Decimal]:
+    return {c.category: c.total.amount for c in summary.by_category if c.total.amount > 0}
+
+
+def build_comparison_report(
+    ctx: DailyContext, request: ReportRequest, transactions: list[Transaction],
+    budgets: list[Budget], rates: list[ExchangeRate],
+) -> EngineResult[ComparisonReport]:
+    """El mes frente a la media de los ``compare_with_months`` meses anteriores con gasto."""
+    source, classified, warnings = _prepare(ctx, request, transactions, rates)
+    cur, period = request.currency, request.period
+    current = _summarize(ctx, request, classified.data, budgets, rates, period, source,
+                         warnings).data
+
+    used: list[MonthlySummary] = []
+    for k in range(request.compare_with_months, 0, -1):
+        month = shift_period(period, -k)
+        summary = _summarize(ctx, request, classified.data, budgets, rates, month, source,
+                             warnings).data
+        if summary.total_expenses.amount > 0:
+            used.append(summary)
+        else:
+            warnings.append(f"Sin gastos en {month}: no entra en la comparación.")
+    if not used:
+        warnings.append("No hay meses anteriores con datos para comparar.")
+
+    now_total = current.total_expenses.amount
+    average = (sum((m.total_expenses.amount for m in used), Decimal(0)) / len(used)
+               if used else None)
+    now_by_cat = _spent_by_category(current)
+    before = [_spent_by_category(m) for m in used]
+    categories = set(now_by_cat).union(*before)
+    changes: list[CategoryChange] = []
+    for category in categories:
+        avg = (sum((m.get(category, Decimal(0)) for m in before), Decimal(0)) / len(before)
+               if before else Decimal(0))
+        now = now_by_cat.get(category, Decimal(0))
+        changes.append(CategoryChange(
+            category=category, current=_money(now, cur), average_previous=_money(avg, cur),
+            change=_money(now - _q(avg), cur)))
+    changes.sort(key=lambda c: (-abs(c.change.amount), _CATEGORY_RANK[c.category]))
+
+    report = ComparisonReport(
+        user_id=ctx.user.id, period=period, currency=cur, rate_source=source,
+        compared_months=[m.period for m in used], current_total=_money(now_total, cur),
+        average_previous_total=_money(average, cur) if average is not None else None,
+        total_change=_change(now_total, average) if average is not None else None,
+        series=[_point(m, cur) for m in [*used, current]],
+        by_category=changes, biggest_change=changes[0] if used and changes else None,
+    )
+    return _result(ctx, report, warnings)
+
+
+# ---------------------------------------------------------------------------
+# Despachador
+# ---------------------------------------------------------------------------
+
+_BUILDERS = {
+    ReportType.EXECUTIVE: build_executive_report,
+    ReportType.DETAILED: build_detailed_report,
+    ReportType.MONTHLY_COMPARISON: build_comparison_report,
+}
+
+
+def build_report(
+    ctx: DailyContext, request: ReportRequest, transactions: list[Transaction],
+    budgets: list[Budget], rates: list[ExchangeRate],
+) -> EngineResult[ExecutiveReport | DetailedReport | ComparisonReport]:
+    """Construye el reporte que pide ``request.report_type``."""
+    return _BUILDERS[request.report_type](ctx, request, transactions, budgets, rates)
