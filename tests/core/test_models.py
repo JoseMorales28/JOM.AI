@@ -189,6 +189,26 @@ def test_disconnect_preferences_default_off():
     assert user.disconnect.daytime_social_block_on_severe_deficit is True
 
 
+def test_exchange_rate_models():
+    from jomai.core.models import ExchangeRate, RateSource, ReportRequest, ReportType
+
+    user = f.make_user()
+    assert user.regional.preferred_rate_source == RateSource.BCV
+    rate = ExchangeRate(source=RateSource.PARALLEL, base_currency="USD", rate=Decimal("273"),
+                        effective_date=date(2026, 11, 1))
+    assert rate.quote_currency == "VES"
+    assert ExchangeRate.model_validate_json(rate.model_dump_json()) == rate
+    with pytest.raises(ValidationError):
+        ExchangeRate(source=RateSource.BCV, base_currency="USD", rate=Decimal("0"),
+                     effective_date=date(2026, 11, 1))
+    request = ReportRequest(user_id=user.id, report_type=ReportType.EXECUTIVE, period="2026-11")
+    assert request.rate_source is None
+
+    assert len(f.make_exchange_rates()) == 24
+    assert len(f.make_finance_history(user)) == 27
+    assert len(f.make_budgets(user)) == 4
+
+
 # --- Cambios de horario (DST): TimeRange y DailyDeviceActivity comparan en tiempo real ---
 
 NY = ZoneInfo("America/New_York")
@@ -246,3 +266,19 @@ def test_device_activity_reversed_in_repeated_hour_rejected():
     # 01:15 EST (06:15Z) → 01:30 EDT (05:30Z): en hora de pared «avanza», en tiempo real no.
     with pytest.raises(ValidationError):
         _activity(_ny(2026, 11, 1, 1, 15, fold=1), _ny(2026, 11, 1, 1, 30))
+
+
+def test_report_models():
+    import jomai.core.models as m
+
+    assert not hasattr(m, "GeneratedReport")
+    assert m.ReportType.DETAILED.value == "detailed"
+    req = m.ReportRequest(user_id=f.make_user().id, report_type=m.ReportType.DETAILED, period="2026-11")
+    assert req.group_by == m.ReportGrouping.CATEGORY and req.nature_filter is None
+    assert "include_charts" not in m.ReportRequest.model_fields
+    usd = m.Money(amount=Decimal(1))
+    rep = m.ComparisonReport(user_id=req.user_id, period="2026-11", currency="USD",
+                             rate_source=m.RateSource.BCV, compared_months=[], current_total=usd,
+                             average_previous_total=None, total_change=None, series=[],
+                             by_category=[], biggest_change=None)
+    assert m.ComparisonReport.model_validate_json(rep.model_dump_json()) == rep

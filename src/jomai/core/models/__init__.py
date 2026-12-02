@@ -56,15 +56,27 @@ from .daily_life import (
 )
 from .finance import (
     Budget,
+    CategoryChange,
     CategoryTotal,
+    ComparisonReport,
+    DetailedReport,
+    ExchangeRate,
+    ExecutiveReport,
     ExpenseCategory,
     ExpenseNature,
-    GeneratedReport,
     MonthlySummary,
+    MonthPoint,
+    RateSource,
+    ReportAlert,
+    ReportAlertKind,
+    ReportBase,
+    ReportGrouping,
+    ReportLine,
     ReportRequest,
     ReportType,
     Transaction,
     TransactionDirection,
+    TransactionGroup,
 )
 from .market import (
     Asset,
