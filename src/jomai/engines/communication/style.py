@@ -119,6 +119,7 @@ def clarity(text: str, required: str) -> float:
         score = 0.9
     elif required == "question":
         score += 0.5 if "?" in text else 0.0
+        score += 0.1 if has_when else 0.0  # proponer una hora concreta aclara más
     elif required == "time":
         score += 0.5 if has_when else 0.0
     elif required == "commitment":
