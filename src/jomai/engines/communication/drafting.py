@@ -87,7 +87,7 @@ SKELETONS: dict[str, tuple[str, ...]] = {
     ),
     "delivery_scheduled": (
         "Sí, hoy a las {hora} reviso {tema} y te paso el avance.",
-        "{ack}, a las {hora} reviso {tema} y te aviso.",
+        "{ack}, hoy a las {hora} reviso {tema} y te paso el avance.",
         "Respecto a tu consulta, te comento que estamos avanzando y te confirmaré a la brevedad.",
     ),
     "action_scheduled": (

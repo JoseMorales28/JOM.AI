@@ -84,3 +84,12 @@ def test_input_profile_not_mutated(ctx, user, world):
     snapshot = work.model_copy(deep=True)
     learn_from_outcome(ctx, work, draft, _sent(user, draft, "Dale, a las 3."))
     assert work == snapshot
+
+
+def test_changing_a_fact_does_not_ban_the_phrase(ctx, user, world):
+    draft, profile = world["draft"], world["work"]
+    changed = draft.body.replace("15:00", "16:00")
+    for _ in range(2):
+        profile, update = learn_from_outcome(ctx, profile, draft, _sent(user, draft, changed)).data
+    assert update.newly_banned == []
+    assert not any("15:00" in p or "queda bien" in p for p in profile.banned_phrases)

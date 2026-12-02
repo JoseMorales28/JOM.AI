@@ -71,3 +71,16 @@ def test_clarity():
     assert clarity("Te confirmo a la brevedad.", "commitment") < 0.4
     assert clarity("¿A qué hora y dónde?", "question") >= 0.9
     assert clarity("Todo bien por aquí", "casual") == 0.9
+
+
+def test_lexicon_excludes_greeting_and_closing_words(profiles):
+    from jomai.engines.communication.style import characteristic_words
+
+    words = characteristic_words(profiles[X.WORK])
+    assert not {"hola", "cualquier", "cosa", "avisas"} & set(words)
+    assert {"dale", "perfecto"} <= set(words)
+
+
+def test_overly_courteous_is_robotic_at_work(profiles):
+    text = "Por supuesto, con mucho gusto nos reunimos a las 15:00."
+    assert naturalness(text, profiles[X.WORK], []) < 0.8

@@ -70,6 +70,8 @@ def learn_from_outcome(
         for clause in dict.fromkeys(clauses(draft.body)):
             if f" {clause} " in final:
                 continue
+            if any(ch.isdigit() for ch in clause):
+                continue  # cambió un dato (hora, cifra), no rechazó una forma de hablar
             removed.append(clause)
             removal_counts = _inc(removal_counts, clause)
             if (removal_counts[clause] >= BAN_AFTER_REMOVALS

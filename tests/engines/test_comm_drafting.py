@@ -45,7 +45,7 @@ def _process(ctx, world, ext_id, **overrides):
 def test_carlos_reply_like_user_document(ctx, world):
     record = _process(ctx, world, "wa-104")
     draft = record.draft
-    assert draft.body == ("Hola Carlos, sí, hoy a las 9:00 reviso lo del algoritmo y te paso "
+    assert draft.body == ("Hola Carlos, dale, hoy a las 9:00 reviso lo del algoritmo y te paso "
                           "el avance.")
     assert draft.status == ApprovalStatus.PENDING and draft.generated_by == "rules"
     assert record.naturalness >= 0.8 and record.clarity >= 0.7

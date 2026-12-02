@@ -46,7 +46,8 @@ BASE_ROBOTIC_PHRASES = (
 CONTEXT_BANNED = {
     X.CLOSE: ("por supuesto", "con mucho gusto", "con mucho gusto te ayudo", "estimado",
               "estimada", "cordialmente"),
-    X.WORK: ("cordialmente", "atentamente"),
+    X.WORK: ("cordialmente", "atentamente", "por supuesto", "con mucho gusto",
+             "me complace"),
     X.FORMAL: (),
 }
 DEFAULT_AVG_WORDS = 15.0
@@ -57,6 +58,11 @@ DAY_WORDS = ("hoy", "manana", "lunes", "martes", "miercoles", "jueves", "viernes
              "domingo")
 DONE_MARKERS = ("ya esta", "ya lo", "ya te", "ya quedo")
 LIST_PATTERN = re.compile(r"^\s*([-•*]|\d+\.)\s", re.MULTILINE)
+GENERIC_GREETING_WORDS = frozenset({"hola", "buenos", "buenas", "dias", "tardes", "noches",
+                                    "estimado", "estimada"})
+"""Saludos genéricos: no son léxico propio (pero «epa» sí lo es)."""
+GREETING_HABIT_HIGH, GREETING_HABIT_LOW = 0.5, 0.2
+GREETING_HABIT_PENALTY = 0.05
 CHARACTERISTIC_MIN = 2
 """Veces que una palabra debe aparecer para considerarse léxico propio del usuario."""
 
@@ -95,6 +101,12 @@ def assess_naturalness(text: str, profile: StyleProfile, recent: list[str]) -> N
         score -= EMOJI_PENALTY
     if LIST_PATTERN.search(text):
         score -= LIST_PENALTY
+    if profile.validated_samples:
+        habit = sum(profile.greetings.values()) / profile.validated_samples
+        greets = extract_greeting(text, None) is not None
+        if (habit >= GREETING_HABIT_HIGH and not greets) or (
+                habit < GREETING_HABIT_LOW and greets):
+            score -= GREETING_HABIT_PENALTY
     used = {w for w in words(text)} & set(characteristic_words(profile))
     score += min(LEXICON_MAX_BONUS, LEXICON_BONUS * len(used))
     repeated = normalize(text) in {normalize(r) for r in recent[-RECENT_WINDOW:]}
@@ -156,11 +168,15 @@ def build_style_profiles(
         closings: Counter[str] = Counter()
         lexicon: Counter[str] = Counter()
         for m in messages:
-            if g := extract_greeting(m.body, first_name(m.recipient.name)):
+            g = extract_greeting(m.body, first_name(m.recipient.name))
+            c = extract_closing(m.body)
+            if g:
                 greetings[g] += 1
-            if c := extract_closing(m.body):
+            if c:
                 closings[c] += 1
-            lexicon.update(content_words(m.body, exclude=names))
+            # El saludo y el cierre se guardan aparte: no cuentan como léxico propio.
+            framing = (set(words(g or "")) & GENERIC_GREETING_WORDS) | set(words(c or ""))
+            lexicon.update(content_words(m.body, exclude=names | framing))
         n = len(messages)
         profiles.append(base.model_copy(update={
             "avg_words": round(sum(len(words(m.body)) for m in messages) / n, 2),

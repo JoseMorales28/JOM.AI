@@ -110,3 +110,8 @@ def test_empty_or_emoji_only(ctx, user, body):
 ])
 def test_parse_time(text, expected):
     assert parse_time(text) == expected
+
+
+def test_work_scheduling_is_action_required(ctx, inbox):
+    _, _, c = _run(ctx, inbox["wa-108"])
+    assert c.category == MessageCategory.ACTION_REQUIRED

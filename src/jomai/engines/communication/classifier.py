@@ -108,11 +108,11 @@ def _category(analysis: MessageAnalysis, spam: bool, promo: bool) -> MessageCate
         return MessageCategory.PROMOTIONAL
     if analysis.importance >= URGENT_IMPORTANCE:
         return MessageCategory.URGENT
-    if analysis.intent in (I.ACTION_REQUEST, I.DELIVERY_CONFIRMATION):
-        return MessageCategory.ACTION_REQUIRED
-    if analysis.context == X.CLOSE and analysis.intent != I.INFORMATIONAL:
+    if analysis.intent == I.INFORMATIONAL:
+        return MessageCategory.INFORMATIONAL
+    if analysis.context == X.CLOSE:
         return MessageCategory.PERSONAL
-    return MessageCategory.INFORMATIONAL
+    return MessageCategory.ACTION_REQUIRED  # pide respuesta en lo laboral o formal
 
 
 def classify_message(
