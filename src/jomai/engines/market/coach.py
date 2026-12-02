@@ -8,15 +8,19 @@ Ver ``docs/superpowers/specs/2026-12-02-motor4-coach-design.md``.
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
     Candle,
     CandlePattern,
+    CoachFeedback,
+    CoachReport,
     DailyContext,
     EngineName,
     EngineResult,
     ErrorAttribution,
     EvaluationCorrection,
+    FeedbackLevel,
     RecurrentError,
     SignalDirection,
     Timeframe,
@@ -25,6 +29,7 @@ from jomai.core.models import (
     TradeEvaluation,
     TradeOutcome,
     TraderProfile,
+    TradingNote,
     UserTradeAction,
     WatchlistItem,
 )
@@ -252,3 +257,121 @@ def thresholds_for(profile: TraderProfile) -> SignalThresholds:
     """Umbrales de alerta personalizados del usuario, para ``generate_trade_alerts``."""
     return SignalThresholds(volume_ratio_min=profile.volume_ratio_min,
                             min_confidence=profile.min_confidence)
+
+
+# ---------------------------------------------------------------------------
+# Feedback y punto de entrada
+# ---------------------------------------------------------------------------
+
+PATTERN_NAMES = {
+    CandlePattern.HAMMER: "martillo", CandlePattern.BULLISH_ENGULFING: "envolvente alcista",
+    CandlePattern.BEARISH_ENGULFING: "envolvente bajista", CandlePattern.DOJI: "doji",
+    CandlePattern.MORNING_STAR: "estrella de la mañana",
+    CandlePattern.EVENING_STAR: "estrella vespertina",
+}
+RECOMMENDATIONS = {
+    TradeErrorCode.NO_PATTERN: "Espera a que JomAI detecte y confirme un patrón antes de entrar.",
+    TradeErrorCode.AGAINST_PATTERN: "Opera en la dirección del patrón o espera.",
+    TradeErrorCode.NO_CONFIRMATION: "Espera a que cierre la vela de confirmación antes de entrar.",
+    TradeErrorCode.WEAK_PATTERN: "Espera señales con más confirmaciones (volumen, RSI, soporte).",
+    TradeErrorCode.LATE_ENTRY: "Entra en las 2 velas siguientes a la confirmación o deja pasar la señal.",
+}
+
+
+def _name(ev: TradeEvaluation) -> str:
+    return PATTERN_NAMES[ev.pattern.pattern] if ev.pattern else "patrón"
+
+
+def _decimal(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+def _theory(ev: TradeEvaluation) -> str:
+    code = ev.error_code
+    if code == TradeErrorCode.NO_PATTERN:
+        return "Operaste sin un patrón de velas que lo respaldara."
+    if code == TradeErrorCode.AGAINST_PATTERN:
+        side = "compra" if ev.pattern and ev.pattern.bias == SignalDirection.BUY else "venta"
+        return f"Operaste en contra del {_name(ev)} (señal de {side})."
+    if code == TradeErrorCode.NO_CONFIRMATION:
+        return (f"Detectaste el {_name(ev)}, pero entraste sin esperar el cierre de la vela de "
+                "confirmación.")
+    if code == TradeErrorCode.WEAK_PATTERN:
+        optional = max(0, len(ev.rules_met) - 1)  # la primera es la vela de confirmación
+        strength = ev.pattern.strength if ev.pattern else 0.5
+        confidence = 0.4 * strength + 0.6 * optional / 4
+        missing = ", ".join(ev.rules_unmet) or "—"
+        return (f"El {_name(ev)} se confirmó con poca fuerza (confianza {_decimal(confidence)}); "
+                f"faltó: {missing}.")
+    n = ev.candles_after_confirmation or 0
+    return f"Entraste {n} velas después de la confirmación."
+
+
+def _no_error_message(ev: TradeEvaluation) -> tuple[FeedbackLevel, str]:
+    if ev.decision == TradeDecision.WAIT:
+        if ev.missed_opportunity:
+            return FeedbackLevel.INFO, f"La alerta de {_name(ev)} habría alcanzado el objetivo."
+        if ev.outcome is not None:
+            return FeedbackLevel.INFO, (f"Esperaste ante la alerta de {_name(ev)}; no habría "
+                                        "alcanzado el objetivo.")
+        return FeedbackLevel.INFO, "Esperaste: no había una alerta confirmada que seguir."
+    if ev.outcome == TradeOutcome.SUCCESS:
+        return FeedbackLevel.POSITIVE, (f"Bien: seguiste el {_name(ev)} y el precio alcanzó el "
+                                        "objetivo.")
+    if ev.outcome == TradeOutcome.FAILURE and ev.pattern is None:
+        return FeedbackLevel.INFO, ("El precio tocó el stop; según tu corrección, no fue un error "
+                                    "tuyo. No cuenta en tu contra.")
+    if ev.outcome == TradeOutcome.FAILURE:
+        noise = "ruido del mercado, con volatilidad anómala" if ev.anomalous_volatility \
+            else "ruido del mercado"
+        return FeedbackLevel.INFO, (f"Seguiste la regla del {_name(ev)}; el precio tocó el stop "
+                                    f"por {noise}. No cuenta en tu contra.")
+    return FeedbackLevel.INFO, "Operación sin errores frente a la teoría; el resultado aún no se conoce."
+
+
+def _feedback(ctx: DailyContext, evaluations: list[TradeEvaluation], i: int,
+              notes: dict[TradeErrorCode, TradingNote]) -> CoachFeedback:
+    ev = evaluations[i]
+    if ev.error_code is None:
+        level, message = _no_error_message(ev)
+        return CoachFeedback(action_id=ev.action_id, level=level, message=message)
+
+    n = _recent_frequency(evaluations, i).get(ev.error_code, 0)
+    recurrent = n >= RECURRENT_FROM
+    parts = [_theory(ev)]
+    if recurrent:
+        parts.append(f"Has repetido este error {n} veces en tus últimas operaciones.")
+    note = notes.get(ev.error_code)
+    if note is not None:
+        day = note.created_at.astimezone(ZoneInfo(ctx.user.regional.timezone))
+        parts.append(f"Tu nota del {day:%d/%m}: «{note.text}»")
+    parts.append(RECOMMENDATIONS[ev.error_code])
+
+    adjustment = None
+    if recurrent and ev.error_code == TradeErrorCode.NO_CONFIRMATION:
+        adjustment = "Exigir volumen +15 % antes de notificarte una alerta."
+    elif recurrent and ev.error_code in (TradeErrorCode.NO_PATTERN, TradeErrorCode.WEAK_PATTERN):
+        _, confidence = _personalized({ev.error_code})
+        adjustment = f"Subir la confianza mínima de tus alertas a {_decimal(confidence)}."
+    return CoachFeedback(
+        action_id=ev.action_id,
+        level=FeedbackLevel.HISTORICAL_WARNING if recurrent else FeedbackLevel.WARNING,
+        message=" ".join(parts), user_note=note, next_signal_adjustment=adjustment)
+
+
+def run_coach(
+    ctx: DailyContext, item: WatchlistItem, candles: list[Candle], actions: list[UserTradeAction],
+    corrections: Sequence[EvaluationCorrection] = (), notes: Sequence[TradingNote] = (),
+    learning_factor: float = DEFAULT_LEARNING_FACTOR,
+) -> EngineResult[CoachReport]:
+    """Evalúa las operaciones, recalcula el perfil y genera el feedback de cada una."""
+    evaluated = evaluate_trades(ctx, item, candles, actions, corrections)
+    evaluations = evaluated.data
+    profile = build_trader_profile(ctx, evaluations, learning_factor).data
+    latest: dict[TradeErrorCode, TradingNote] = {}
+    for note in sorted(notes, key=lambda n: (n.created_at, str(n.id))):
+        latest[note.error_code] = note
+    feedback = [_feedback(ctx, evaluations, i, latest) for i in range(len(evaluations))]
+    report = CoachReport(evaluations=evaluations, profile=profile, feedback=feedback)
+    return EngineResult[CoachReport](engine=EngineName.MARKET, user_id=ctx.user.id, data=report,
+                                     warnings=evaluated.warnings)

@@ -10,6 +10,7 @@ from jomai.core.models import (
     DailyContext,
     ErrorAttribution,
     EvaluationCorrection,
+    FeedbackLevel,
     TradeDecision,
     TradeErrorCode,
     TradeEvaluation,
@@ -23,6 +24,7 @@ from jomai.engines.market import (
     build_trader_profile,
     evaluate_trades,
     generate_trade_alerts,
+    run_coach,
     thresholds_for,
 )
 from tests.mocks import factories as f
@@ -249,3 +251,71 @@ def test_personalized_thresholds_block_alert(ctx, user, item):
                            trades_evaluated=6, errors=[], volume_ratio_min=1.725,
                            min_confidence=0.65)
     assert generate_trade_alerts(ctx, item, candles, thresholds=thresholds_for(strict)).data == []
+
+
+# --- Feedback, run_coach e historial simulado ----------------------------------
+
+
+@pytest.fixture
+def report(ctx, user, item):
+    candles = f.make_coach_candles()
+    actions, corrections, notes = f.make_trading_history(user, candles)
+    return run_coach(ctx, item, candles, actions, corrections, notes), notes
+
+
+def test_history_covers_catalog(report):
+    res, _ = report
+    r = res.data
+    codes = [e.error_code for e in r.evaluations]
+    assert set(TradeErrorCode) <= set(codes) and codes.count(E.NO_CONFIRMATION) >= 3
+    assert any(e.attribution == ErrorAttribution.MARKET for e in r.evaluations)
+    assert any(e.missed_opportunity for e in r.evaluations)
+    assert any(e.corrected for e in r.evaluations)
+    assert any(e.outcome == TradeOutcome.SUCCESS and e.error_code is None
+               and e.decision != WAIT for e in r.evaluations)
+    assert len(r.feedback) == len(r.evaluations) and len(r.evaluations) >= 10
+    assert [fb.action_id for fb in r.feedback] == [e.action_id for e in r.evaluations]
+
+
+def test_feedback_levels(report):
+    r = report[0].data
+    pairs = list(zip(r.evaluations, r.feedback, strict=True))
+    good = next(fb for ev, fb in pairs if ev.error_code is None and ev.decision != WAIT
+                and ev.outcome == TradeOutcome.SUCCESS)
+    assert good.level == FeedbackLevel.POSITIVE and "objetivo" in good.message
+    market = next(fb for ev, fb in pairs if ev.attribution == ErrorAttribution.MARKET)
+    assert market.level == FeedbackLevel.INFO and "No cuenta en tu contra" in market.message
+    first_error = next(fb for ev, fb in pairs if ev.error_code is not None)
+    assert first_error.level == FeedbackLevel.WARNING
+    missed = next(fb for ev, fb in pairs if ev.missed_opportunity)
+    assert missed.level == FeedbackLevel.INFO and "habría alcanzado el objetivo" in missed.message
+
+
+def test_historical_warning_quotes_note(report):
+    res, notes = report
+    r = res.data
+    pairs = [(ev, fb) for ev, fb in zip(r.evaluations, r.feedback, strict=True)
+             if ev.error_code == E.NO_CONFIRMATION]
+    _, third = pairs[2]
+    assert third.level == FeedbackLevel.HISTORICAL_WARNING
+    assert "Has repetido este error 3 veces" in third.message
+    note = max((n for n in notes if n.error_code == E.NO_CONFIRMATION), key=lambda n: n.created_at)
+    assert third.user_note == note
+    assert "Tu nota del" in third.message and note.text in third.message
+    assert third.next_signal_adjustment == "Exigir volumen +15 % antes de notificarte una alerta."
+    assert pairs[0][1].next_signal_adjustment is None
+
+
+def test_run_coach_no_signals_and_profile(ctx, report):
+    res, _ = report
+    assert res.signals == []
+    assert res.data.profile == build_trader_profile(ctx, res.data.evaluations).data
+    assert res.data.profile.volume_ratio_min == pytest.approx(1.725)
+
+
+def test_corrected_trade_without_pattern_feedback(report):
+    r = report[0].data
+    ev, fb = next((e, fb) for e, fb in zip(r.evaluations, r.feedback, strict=True) if e.corrected)
+    assert ev.pattern is None and ev.attribution == ErrorAttribution.MARKET
+    assert "patrón" not in fb.message and "tu corrección" in fb.message
+    assert "No cuenta en tu contra" in fb.message
