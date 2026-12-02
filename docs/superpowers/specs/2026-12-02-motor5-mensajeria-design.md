@@ -142,6 +142,24 @@ media móvil α = max(0.1, 1/(muestras+1)). Saludo y cierre del texto enviado su
 palabras añadidas (no vacías) suman al léxico; cada frase del borrador ausente en el texto final suma
 en `removal_counts` y con **2** eliminaciones (y ≥ 2 palabras) pasa a `banned_phrases`.
 
+### 6.5 Ajustes tras la revisión final (vinculantes)
+
+- **Día pedido**: «hoy», «mañana» (no «de la mañana»), «pasado mañana» y días de la semana se
+  resuelven; si el día ≠ `day_plan.day` (o no hay agenda) ⇒ `user_question`, nunca un borrador. Las
+  propuestas de hora y los compromisos con tareas solo usan la agenda **de hoy**.
+- **Horas**: «a las 8 de la noche», «antes del mediodía»; «las N» solo tras «a/antes de/para… las».
+- **Tareas**: los verbos genéricos (revisar, enviar…) no emparejan; empate ⇒ pregunta al usuario;
+  tema no identificable ⇒ pregunta. Un bloque ya pasado no se promete; una entrega se promete a la
+  hora de **fin** del bloque.
+- **Spam**: un contacto conocido (relación o VIP) no es spam por palabras clave.
+- **Estilo**: las frases base anti-robot que el usuario escribe ≥ 2 veces en un contexto no se
+  prohíben; saludos y cierres se guardan con acentos; tú/usted según la formalidad del perfil
+  (−0.1); hábito de saludar del contexto (−0.05).
+- **Aprendizaje** (`learn_from_outcome(..., history=())`): una reescritura total (solapamiento de
+  palabras < 0.2) no cuenta como eliminación; frases del historial del usuario exigen 4
+  eliminaciones (no 2); se prohíben solo frases de ≥ 3 palabras o ≥ 2 con contenido; escribir una
+  frase prohibida la desprohíbe.
+
 ## 7. Datos simulados y pruebas
 
 `tests/mocks/factories.py` (funciones nuevas): `make_sent_history(user)` (~25 mensajes a Ana-jefa,

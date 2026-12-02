@@ -67,18 +67,19 @@ def main() -> None:
     for s in result.signals:
         print(f"   • {s.type.value} (severidad {s.severity}): {s.payload}")
 
-    title("3) Aprendizaje por contraste: editas dos veces el mismo tipo de borrador")
+    title("3) Aprendizaje por contraste: editas varias veces el mismo tipo de borrador")
     work = next(p for p in profiles if p.context.value == "work")
     message = next(m for m in inbox if m.external_id == "wa-107")
     record = process_message(ctx, message, profiles, sent, plan, tasks).data
     print(f"  Sugerido:  {record.draft.body}")
     edited = record.draft.body.replace(" Cualquier cosa me avisas.", "").replace(
         "me queda bien", "me queda bien, chévere")
-    for i in (1, 2):
+    # «Cualquier cosa me avisas» es tuya (sale en tu historial): hacen falta 4 eliminaciones.
+    for i in (1, 2, 3, 4):
         out = SentMessage(user_id=user.id, channel=message.channel, recipient=message.sender,
                           body=edited, sent_at=f.local(2026, 12, 2, 8, 30 + i),
                           from_draft_id=record.draft.id)
-        work, update = learn_from_outcome(ctx, work, record.draft, out).data
+        work, update = learn_from_outcome(ctx, work, record.draft, out, history=sent).data
         print(f"  Edición {i}: «{edited}» → quitaste {update.removed_phrases}, "
               f"añadiste {update.added_words}, prohibidas nuevas {update.newly_banned}")
     profiles = [work if p.context == work.context else p for p in profiles]

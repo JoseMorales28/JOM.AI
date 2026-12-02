@@ -39,7 +39,7 @@ from jomai.core.models import (
 from .._common import stable_id
 from .classifier import PRIORITY_IMPORTANCE, classify_message
 from .style import assess_naturalness, clarity, default_profile
-from .text import content_words, first_name, normalize, parse_time
+from .text import content_words, first_name, normalize, parse_time, resolve_day
 
 X, I = ConversationContext, MessageIntent
 
@@ -49,6 +49,14 @@ MAX_DISCARDED = 3
 MEETING = timedelta(hours=1)
 SLOT_STEP = timedelta(minutes=30)
 ACK_WORDS = ("dale", "perfecto", "listo", "va", "ok")
+GENERIC_VERBS = frozenset({
+    "revisar", "reviso", "revisaste", "revisamos", "enviar", "envias", "envia", "envio",
+    "mandar", "mandas", "pasar", "pasas", "preparar", "hacer", "terminar", "terminaste",
+    "entregar", "llamar", "pagar", "comprar", "organizar", "leer", "pudiste", "necesito",
+    "podria", "podrias", "puedes", "avisame", "dejamos", "listo",
+})
+"""Verbos de acción: no bastan para relacionar un mensaje con una tarea concreta."""
+DAY_LABELS = {0: "hoy", 1: "mañana"}
 DEFAULT_ACK = {X.WORK: "perfecto", X.CLOSE: "listo", X.FORMAL: "de acuerdo"}
 TONE = {X.WORK: Tone.NEUTRAL, X.CLOSE: Tone.FRIENDLY, X.FORMAL: Tone.FORMAL}
 BRIEF_AVG_WORDS = 10
@@ -59,12 +67,14 @@ SKELETONS: dict[str, tuple[str, ...]] = {
     "meet_ok": (
         "{ack}, a las {hora} me queda bien.",
         "Sí, a las {hora} me queda bien.",
+        "A las {hora} me parece bien.",
         "Por supuesto, con mucho gusto nos reunimos a las {hora}.",
         "Le confirmo mi disponibilidad para reunirnos a las {hora}. Quedo atento a sus comentarios.",
     ),
     "meet_busy": (
         "A las {hora} no puedo, ¿te sirve a las {hora2}?",
         "A las {hora} tengo algo, ¿lo movemos a las {hora2}?",
+        "A las {hora} no me es posible, ¿le parece a las {hora2}?",
         "Lamentablemente a esa hora no me es posible, ¿podríamos reunirnos a las {hora2}?",
     ),
     "ask_time_place": (
@@ -93,6 +103,7 @@ SKELETONS: dict[str, tuple[str, ...]] = {
     "action_scheduled": (
         "{ack}, te paso {tema} hoy a las {hora}.",
         "Sí, a las {hora} te envío {tema}.",
+        "Le envío {tema} hoy a las {hora}.",
         "Con mucho gusto, te haré llegar {tema} lo antes posible. Quedo a tu entera disposición.",
     ),
     "done": (
@@ -160,16 +171,20 @@ def next_free_slot(
     return None
 
 
-def matching_task(message_text: str, tasks: Sequence[Task]) -> tuple[Task, list[str]] | None:
-    """Tarea que comparte más palabras clave (≥ 4 letras) con el mensaje; devuelve las
-    coincidencias de la más específica (larga) a la menos."""
-    keywords = {w for w in content_words(message_text) if len(w) >= 4}
-    best: tuple[int, str, Task, list[str]] | None = None
+def matching_tasks(message_text: str, tasks: Sequence[Task]) -> list[tuple[Task, list[str]]]:
+    """Tareas que comparten MÁS palabras clave con el mensaje (sustantivos de ≥ 4 letras;
+    los verbos de acción genéricos no cuentan). Varias empatadas ⇒ ambigüedad."""
+    keywords = {w for w in content_words(message_text) if len(w) >= 4} - GENERIC_VERBS
+    scored = []
     for task in tasks:
         shared = sorted(keywords & set(content_words(task.title)), key=lambda w: (-len(w), w))
-        if shared and (best is None or (len(shared), task.title) > (best[0], best[1])):
-            best = (len(shared), task.title, task, shared)
-    return (best[2], best[3]) if best else None
+        if shared:
+            scored.append((len(shared), task, shared))
+    if not scored:
+        return []
+    top = max(n for n, _, _ in scored)
+    return sorted(((t, s) for n, t, s in scored if n == top), key=lambda ts: (ts[0].title,
+                                                                             str(ts[0].id)))
 
 
 def topic_phrase(message_text: str, keyword: str) -> str:
@@ -313,14 +328,21 @@ def draft_reply(
     situation: str | None = None
     slots = {"ack": ack, "hora": "", "hora2": "", "tema": "eso"}
 
+    received_day = message.received_at.astimezone(tz).date()
+    named_day = resolve_day(text, received_day)
+    has_today_plan = day_plan is not None and day_plan.day == ctx.today
+
     if intent == I.SCHEDULING:
         asked = parse_time(text)
+        day = named_day or ctx.today
+        label = DAY_LABELS.get((day - ctx.today).days, f"el {day:%d/%m}")
         if asked is not None:
-            start = datetime.combine(ctx.today, asked, tzinfo=tz)
+            start = datetime.combine(day, asked, tzinfo=tz)
             slots["hora"] = fmt_time(asked)
-            if day_plan is None:
-                return DraftOutcome(user_question=f"{who} propone vernos a las {fmt_time(asked)}. "
-                                                  "No tengo tu agenda de ese día: ¿te queda bien?")
+            if day_plan is None or day_plan.day != day:
+                return DraftOutcome(user_question=f"{who} propone vernos {label} a las "
+                                                  f"{fmt_time(asked)}. No tengo tu agenda de ese "
+                                                  "día: ¿te queda bien?")
             if not _busy(day_plan, start, start + MEETING):
                 situation = "meet_ok"
             else:
@@ -330,7 +352,9 @@ def draft_reply(
                                                       "tu agenda está llena. ¿Qué le respondo?")
                 situation, slots["hora2"] = "meet_busy", fmt_time(alternative)
         else:
-            proposal = next_free_slot(ctx, day_plan, ctx.now, analysis.context)
+            # Solo se propone hora de la agenda de HOY, y si el mensaje no habla de otro día.
+            proposal = (next_free_slot(ctx, day_plan, ctx.now, analysis.context)
+                        if has_today_plan and day == ctx.today else None)
             missing = set(analysis.missing_info)
             if {"hora", "lugar"} <= missing:
                 situation = "ask_time_place" if proposal else "ask_time_place_noslot"
@@ -343,20 +367,34 @@ def draft_reply(
             elif situation == "ask_time":
                 situation = "ask_time_place_noslot"
     elif intent in (I.DELIVERY_CONFIRMATION, I.ACTION_REQUEST):
-        found = matching_task(message.body, tasks)
-        if found is None:
+        found = matching_tasks(message.body, tasks)
+        if not found:
             return DraftOutcome(user_question=f"{who} pide: «{message.body.strip()}». No encuentro "
                                               "una tarea relacionada: ¿qué le respondo?")
-        task, shared = found
+        if len(found) > 1:
+            titles = ", ".join(f"«{t.title}»" for t, _ in found)
+            return DraftOutcome(user_question=f"{who} pregunta por algo que coincide con varias "
+                                              f"tareas ({titles}). ¿A cuál se refiere?")
+        task, shared = found[0]
         slots["tema"] = next((t for k in shared if (t := topic_phrase(message.body, k)) != "eso"),
                              "eso")
-        block = _task_block(day_plan, task)
+        if slots["tema"] == "eso":
+            return DraftOutcome(user_question=f"{who} pregunta: «{message.body.strip()}». ¿Se "
+                                              f"refiere a «{task.title}»? ¿Qué le respondo?")
+        block = _task_block(day_plan, task) if has_today_plan else None
+        on_time = block is not None and block.time_range.end > ctx.now and (
+            analysis.deadline is None or block.time_range.end <= analysis.deadline)
         if task.status == TaskStatus.DONE:
             situation = "done"
-        elif block and (analysis.deadline is None or block.time_range.end <= analysis.deadline):
-            situation = ("delivery_scheduled" if intent == I.DELIVERY_CONFIRMATION
-                         else "action_scheduled")
-            slots["hora"] = fmt_time(block.time_range.start.astimezone(tz))
+        elif on_time and block is not None:
+            start, end = block.time_range.start, block.time_range.end
+            if intent == I.DELIVERY_CONFIRMATION and start >= ctx.now:
+                situation, slots["hora"] = "delivery_scheduled", fmt_time(start.astimezone(tz))
+            else:  # se promete la ENTREGA: al terminar el bloque
+                situation, slots["hora"] = "action_scheduled", fmt_time(end.astimezone(tz))
+        elif not has_today_plan:
+            return DraftOutcome(user_question=f"{who} pregunta por {slots['tema']} y no tengo tu "
+                                              "agenda de hoy. ¿Qué le respondo?")
         else:
             limit = (f" antes de las {fmt_time(analysis.deadline.astimezone(tz))}"
                      if analysis.deadline else "")
@@ -443,7 +481,8 @@ def process_inbox(
     arrival = {m.id: (m.received_at, str(m.id)) for m in messages}
     records = sorted((r.data for r in results),
                      key=lambda r: (-r.analysis.importance, arrival[r.message_id]))
+    signals_by_message = {r.data.message_id: r.signals for r in results}
     return EngineResult[list[ProcessingRecord]](
         engine=EngineName.COMMUNICATION, user_id=ctx.user.id, data=records,
-        signals=[s for r in results for s in r.signals],
+        signals=[s for rec in records for s in signals_by_message[rec.message_id]],
     )

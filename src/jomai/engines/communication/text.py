@@ -6,7 +6,7 @@ Todo se compara sobre texto normalizado (minúsculas, sin acentos ni signos) par
 
 import re
 import unicodedata
-from datetime import time
+from datetime import date, time, timedelta
 
 EMOJI = re.compile(
     "[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f000-\U0001f2ff❤♥]"
@@ -38,8 +38,12 @@ GREETING_STARTS = ("buenos dias", "buenas tardes", "buenas noches", "buenas", "h
 TIME_PATTERNS = (
     re.compile(r"\b(\d{1,2}):(\d{2})\s*(am|pm|a\.m\.|p\.m\.)?"),
     re.compile(r"\b(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)"),
-    re.compile(r"\blas (\d{1,2})\b(?!:)"),
+    # «las N» solo tras una preposición de tiempo: «necesito las 2 facturas» no es una hora
+    re.compile(r"\b(?:a|antes de|desde|para|hasta|despues de|tipo) las? (\d{1,2})\b(?!:)"),
 )
+PERIOD_AFTER = re.compile(r"^\s*(?:de|por|en) la (manana|tarde|noche)")
+MIDDAY = re.compile(r"\bmediodia\b")
+WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
 
 
 def normalize(text: str) -> str:
@@ -92,15 +96,23 @@ def first_name(contact_name: str | None) -> str | None:
     return clean.split()[0] if clean else None
 
 
+def soft(text: str) -> str:
+    """Minúsculas sin signos ni emojis, pero CON acentos (forma para mostrar)."""
+    return " ".join(re.sub(r"[^\w\s{}]", " ", EMOJI.sub("", text).lower()).split())
+
+
 def extract_greeting(text: str, name: str | None) -> str | None:
-    """Apertura del mensaje («Hola Carlos,» → «hola {nombre}») si empieza con un saludo."""
+    """Apertura del mensaje («Hola Carlos,» → «hola {nombre}») si empieza con un saludo.
+
+    Se guarda con acentos («buenos días») para poder reutilizarla al redactar."""
     head = re.split(r"[,!.\n]", text.strip(), maxsplit=1)[0]
-    norm = normalize(EMOJI.sub("", head))
-    if not norm.startswith(GREETING_STARTS) or len(norm.split()) > 4:
+    shown = soft(head)
+    if not normalize(shown).startswith(GREETING_STARTS) or len(shown.split()) > 4:
         return None
-    if name and normalize(name) in norm.split():
-        norm = " ".join("{nombre}" if w == normalize(name) else w for w in norm.split())
-    return norm
+    if name:
+        target = normalize(name)
+        shown = " ".join("{nombre}" if normalize(w) == target else w for w in shown.split())
+    return shown
 
 
 def extract_closing(text: str) -> str | None:
@@ -109,12 +121,18 @@ def extract_closing(text: str) -> str | None:
     if len(parts) < 2:
         return None
     last = parts[-1]
-    return normalize(EMOJI.sub("", last)) if 0 < len(words(last)) <= 6 else None
+    return soft(last) if 0 < len(words(last)) <= 6 else None
+
+
+def fold(text: str) -> str:
+    """Minúsculas sin acentos, conservando la puntuación (para expresiones regulares)."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
 
 
 def parse_time(text: str) -> time | None:
-    """Primera hora mencionada: «9am», «17:30», «3pm», «a las 5» (1–7 sin am/pm ⇒ tarde)."""
-    low = text.lower()
+    """Primera hora mencionada: «9am», «17:30», «3pm», «a las 5» (1–7 sin am/pm ⇒ tarde),
+    «a las 8 de la noche», «antes del mediodía»."""
+    low = fold(text)
     for i, pattern in enumerate(TIME_PATTERNS):
         match = pattern.search(low)
         if not match:
@@ -122,7 +140,11 @@ def parse_time(text: str) -> time | None:
         hour = int(match.group(1))
         minute = int(match.group(2)) if i == 0 else 0
         suffix = (match.group(3) if i == 0 else match.group(2) if i == 1 else None) or ""
-        if "p" in suffix and hour < 12:
+        period = PERIOD_AFTER.match(low[match.end():])
+        if period:
+            if period.group(1) in ("tarde", "noche") and hour < 12:
+                hour += 12
+        elif "p" in suffix and hour < 12:
             hour += 12
         elif "a" in suffix and hour == 12:
             hour = 0
@@ -130,4 +152,23 @@ def parse_time(text: str) -> time | None:
             hour += 12  # «a las 5» en una conversación es por la tarde
         if 0 <= hour <= 23 and 0 <= minute <= 59:
             return time(hour, minute)
+    if MIDDAY.search(low):
+        return time(12)
+    return None
+
+
+def resolve_day(text: str, today: date) -> date | None:
+    """Día mencionado: «hoy», «mañana» (no «de la mañana»), «pasado mañana» o un día de la
+    semana (la próxima ocurrencia, hoy incluido). ``None`` si no se menciona ninguno."""
+    low = fold(text)
+    if re.search(r"\bpasado manana\b", low):
+        return today + timedelta(days=2)
+    for match in re.finditer(r"\bmanana\b", low):
+        if not re.search(r"\b(?:de|por|en|esta) la\s*$", low[:match.start()]):
+            return today + timedelta(days=1)
+    if re.search(r"\bhoy\b", low):
+        return today
+    for index, name in enumerate(WEEKDAYS):
+        if re.search(rf"\b{name}\b", low):
+            return today + timedelta(days=(index - today.weekday()) % 7)
     return None

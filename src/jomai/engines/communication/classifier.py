@@ -22,7 +22,7 @@ from jomai.core.models import (
 )
 
 from .._common import make_signal
-from .text import contains_phrase, normalize, parse_time
+from .text import contains_phrase, normalize, parse_time, resolve_day
 
 X, I = ConversationContext, MessageIntent
 
@@ -30,10 +30,10 @@ WORK_RELATIONS = frozenset({"jefe", "jefa", "socio", "socia", "cliente", "colega
                             "companero", "companera", "proveedor"})
 CLOSE_RELATIONS = frozenset({"familia", "mama", "papa", "hermano", "hermana", "amigo", "amiga",
                              "pareja", "esposa", "esposo", "hijo", "hija", "primo", "prima",
-                             "tio", "tia", "abuela", "abuelo"})
+                             "tio", "tia", "abuela", "abuelo", "novio", "novia", "pana"})
 KEY_RELATIONS = frozenset({"jefe", "jefa", "socio", "socia", "cliente"})
 
-SPAM_PHRASES = ("gana dinero", "dinero facil", "haz clic", "has ganado", "premio", "felicidades",
+SPAM_PHRASES = ("gana dinero", "dinero facil", "haz clic", "has ganado", "premio",
                 "ganaste", "inversion garantizada", "click aqui")
 PROMO_PHRASES = ("oferta", "descuento", "suscripcion", "darte de baja", "newsletter",
                  "promocion", "solo por hoy", "cupon")
@@ -63,16 +63,30 @@ def context_of(message: IncomingMessage) -> ConversationContext:
 
 
 def context_for_contact(contact: Contact) -> ConversationContext:
-    """Contexto relacional por la relación del contacto (desconocida ⇒ formal)."""
-    relation = normalize(contact.relationship or "")
-    if relation in WORK_RELATIONS:
+    """Contexto relacional por la relación del contacto (desconocida ⇒ formal).
+
+    Se busca por palabra: «mi jefe» o «amiga del gym» también cuentan."""
+    tokens = set(normalize(contact.relationship or "").split())
+    if tokens & WORK_RELATIONS:
         return X.WORK
-    if relation in CLOSE_RELATIONS:
+    if tokens & CLOSE_RELATIONS:
         return X.CLOSE
     return X.FORMAL
 
 
+def is_key_contact(contact: Contact) -> bool:
+    return contact.is_vip or bool(set(normalize(contact.relationship or "").split())
+                                  & KEY_RELATIONS)
+
+
+def is_known(contact: Contact) -> bool:
+    return contact.is_vip or bool(contact.relationship)
+
+
 def spam_score(message: IncomingMessage, text: str) -> float:
+    """Un contacto conocido (con relación o VIP) no es spam por palabras clave."""
+    if is_known(message.sender):
+        return 0.0
     score = 0.4 * sum(1 for p in SPAM_PHRASES if contains_phrase(text, p))
     if not message.sender.name and not message.sender.relationship:
         score += 0.2
@@ -89,14 +103,16 @@ def intent_of(text: str) -> MessageIntent:
 
 
 def deadline_of(text: str, received: datetime, tz: ZoneInfo) -> datetime | None:
-    norm = normalize(text)
     local = received.astimezone(tz)
-    day = local.date() + timedelta(days=1 if " manana" in f" {norm}" else 0)
+    named_day = resolve_day(text, local.date())
+    day = named_day or local.date()
     moment = parse_time(text)
     if moment is not None:
         deadline = datetime.combine(day, moment, tzinfo=tz)
-        return deadline if deadline > local else deadline + timedelta(days=1)
-    if " hoy" in f" {norm}" or " manana" in f" {norm}":
+        if deadline <= local and named_day is None:
+            deadline += timedelta(days=1)
+        return deadline
+    if named_day is not None:
         return datetime.combine(day, time(23, 59), tzinfo=tz)
     return None
 
@@ -134,8 +150,7 @@ def classify_message(
         reasons.append("Spam detectado." if spam else "Mensaje promocional.")
     else:
         importance = BASE_IMPORTANCE[intent]
-        relation = normalize(message.sender.relationship or "")
-        if relation in KEY_RELATIONS or message.sender.is_vip:
+        if is_key_contact(message.sender):
             importance += 2
             reasons.append(f"Remitente clave ({message.sender.relationship or 'VIP'}).")
         if deadline is not None:

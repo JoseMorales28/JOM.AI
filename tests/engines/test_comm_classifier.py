@@ -115,3 +115,50 @@ def test_parse_time(text, expected):
 def test_work_scheduling_is_action_required(ctx, inbox):
     _, _, c = _run(ctx, inbox["wa-108"])
     assert c.category == MessageCategory.ACTION_REQUIRED
+
+
+# --- Correcciones de la revisión final ---------------------------------------
+
+
+def _msg(user, body, relationship="amigo", name="Luis", hh=8):
+    return IncomingMessage(user_id=user.id, channel=Channel.WHATSAPP, external_id="t",
+                           sender=Contact(name=name, address="+58416000", relationship=relationship),
+                           body=body, received_at=f.local(2026, 12, 2, hh))
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("a las 8 de la noche", time(20)), ("a las 4 de la tarde", time(16)),
+    ("hoy a las 10 de la mañana", time(10)), ("Necesito las 2 facturas", None),
+    ("antes del mediodía", time(12)),
+])
+def test_parse_time_spanish_phrases(text, expected):
+    assert parse_time(text) == expected
+
+
+def test_morning_is_not_tomorrow(ctx, user):
+    _, a, _ = _run(ctx, _msg(user, "¿Me envías el informe hoy a las 10 de la mañana?",
+                             relationship="jefe", name="Ana", hh=7))
+    assert a.deadline == f.local(2026, 12, 2, 10)
+
+
+def test_quantity_is_not_a_deadline(ctx, user):
+    _, a, _ = _run(ctx, _msg(user, "Necesito las 2 facturas", relationship="jefe", name="Ana"))
+    assert a.deadline is None
+
+
+def test_hoy_matches_whole_word_only(ctx, user):
+    _, a, _ = _run(ctx, _msg(user, "Se hizo un hoyo en la calle", relationship="jefe", name="Ana"))
+    assert a.deadline is None
+
+
+def test_known_contact_with_link_is_not_spam(ctx, user):
+    _, _, c = _run(ctx, _msg(user, "¡Felicidades hermano! 🎉 Te mando las fotos del cumple: "
+                                   "https://photos.example/abc"))
+    assert not c.is_spam
+
+
+def test_multiword_relationship(ctx, user):
+    _, a, _ = _run(ctx, _msg(user, "¿Me envías el reporte?", relationship="Mi jefe", name="Ana"))
+    assert a.context == X.WORK
+    _, a, _ = _run(ctx, _msg(user, "¿Cómo estás?", relationship="novia", name="Sofía"))
+    assert a.context == X.CLOSE

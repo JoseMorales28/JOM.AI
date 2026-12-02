@@ -61,6 +61,10 @@ LIST_PATTERN = re.compile(r"^\s*([-•*]|\d+\.)\s", re.MULTILINE)
 GENERIC_GREETING_WORDS = frozenset({"hola", "buenos", "buenas", "dias", "tardes", "noches",
                                     "estimado", "estimada"})
 """Saludos genéricos: no son léxico propio (pero «epa» sí lo es)."""
+TUTEO_WORDS = frozenset({"te", "tu", "ti", "contigo", "tienes", "puedes", "quieres"})
+USTED_WORDS = frozenset({"usted", "ustedes", "le", "les"})
+REGISTER_FORMAL, REGISTER_INFORMAL = 0.7, 0.3
+REGISTER_PENALTY = 0.1
 GREETING_HABIT_HIGH, GREETING_HABIT_LOW = 0.5, 0.2
 GREETING_HABIT_PENALTY = 0.05
 CHARACTERISTIC_MIN = 2
@@ -101,6 +105,10 @@ def assess_naturalness(text: str, profile: StyleProfile, recent: list[str]) -> N
         score -= EMOJI_PENALTY
     if LIST_PATTERN.search(text):
         score -= LIST_PENALTY
+    tokens = set(words(text))
+    if (profile.formality >= REGISTER_FORMAL and tokens & TUTEO_WORDS) or (
+            profile.formality <= REGISTER_INFORMAL and tokens & USTED_WORDS):
+        score -= REGISTER_PENALTY  # tutear donde el usuario trata de usted, o al revés
     if profile.validated_samples:
         habit = sum(profile.greetings.values()) / profile.validated_samples
         greets = extract_greeting(text, None) is not None
@@ -178,7 +186,11 @@ def build_style_profiles(
             framing = (set(words(g or "")) & GENERIC_GREETING_WORDS) | set(words(c or ""))
             lexicon.update(content_words(m.body, exclude=names | framing))
         n = len(messages)
+        # Lo que el usuario escribe de verdad (≥ 2 veces en este contexto) no es «robótico».
+        own = [p for p in base.banned_phrases
+               if sum(1 for m in messages if contains_phrase(m.body, p)) >= 2]
         profiles.append(base.model_copy(update={
+            "banned_phrases": [p for p in base.banned_phrases if p not in own],
             "avg_words": round(sum(len(words(m.body)) for m in messages) / n, 2),
             "formality": round(sum(formality_of(m.body) for m in messages) / n, 4),
             "emoji_rate": round(sum(1 for m in messages if has_emoji(m.body)) / n, 4),

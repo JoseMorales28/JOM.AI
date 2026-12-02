@@ -93,3 +93,42 @@ def test_changing_a_fact_does_not_ban_the_phrase(ctx, user, world):
         profile, update = learn_from_outcome(ctx, profile, draft, _sent(user, draft, changed)).data
     assert update.newly_banned == []
     assert not any("15:00" in p or "queda bien" in p for p in profile.banned_phrases)
+
+
+def test_full_rewrites_do_not_ban_users_own_phrases(ctx, user, world):
+    close = next(p for p in world["profiles"] if p.context == ConversationContext.CLOSE)
+    mom = world["inbox"]["wa-106"]
+    profiles = world["profiles"]
+    for body in ("Bien ma, aquí trabajando 😘", "Bien ma, cansado pero bien ❤️",
+                 "Bien ma, todo tranquilo 😘"):
+        record = process_message(ctx, mom, profiles, world["sent"], world["plan"],
+                                 world["tasks"]).data
+        assert record.draft is not None, "dejó de redactar"
+        out = SentMessage(user_id=user.id, channel=mom.channel, recipient=f.MAMA, body=body,
+                          sent_at=f.local(2026, 12, 2, 9), from_draft_id=record.draft.id)
+        close, _ = learn_from_outcome(ctx, close, record.draft, out,
+                                      history=world["sent"]).data
+        profiles = [close if p.context == close.context else p for p in profiles]
+    assert "y tu" not in close.banned_phrases
+    assert "todo bien por aqui" not in close.banned_phrases
+
+
+def test_writing_a_banned_phrase_again_unbans_it(ctx, user, world):
+    draft, profile = world["draft"], world["work"]
+    trimmed = draft.body.replace(" Cualquier cosa me avisas.", "")
+    for _ in range(2):
+        profile, _ = learn_from_outcome(ctx, profile, draft, _sent(user, draft, trimmed)).data
+    assert "cualquier cosa me avisas" in profile.banned_phrases
+    profile, _ = learn_from_outcome(ctx, profile, draft, _sent(user, draft, draft.body)).data
+    assert "cualquier cosa me avisas" not in profile.banned_phrases
+
+
+def test_users_own_phrase_needs_twice_the_removals(ctx, user, world):
+    draft, profile = world["draft"], world["work"]
+    trimmed = draft.body.replace(" Cualquier cosa me avisas.", "")
+    bans = []
+    for _ in range(4):
+        profile, update = learn_from_outcome(ctx, profile, draft, _sent(user, draft, trimmed),
+                                             history=world["sent"]).data
+        bans.append(update.newly_banned)
+    assert bans == [[], [], [], ["cualquier cosa me avisas"]]

@@ -117,3 +117,85 @@ def test_inbox_sorted_by_importance_and_deterministic(ctx, world):
     importances = [r.analysis.importance for r in a.data]
     assert importances == sorted(importances, reverse=True)
     assert a.data == b.data and a.signals == b.signals
+
+
+# --- Correcciones de la revisión final ---------------------------------------
+
+
+def _incoming(user, body, contact=None, channel=None):
+    from jomai.core.models import Channel, IncomingMessage
+
+    return IncomingMessage(user_id=user.id, channel=channel or Channel.WHATSAPP,
+                           external_id="t", sender=contact or f.CARLOS, body=body,
+                           received_at=f.local(2026, 12, 2, 8, 15))
+
+
+def _proc(ctx, world, message, **overrides):
+    args = {"profiles": world["profiles"], "sent": world["sent"], "day_plan": world["plan"],
+            "tasks": world["tasks"], **overrides}
+    return process_message(ctx, message, **args).data
+
+
+@pytest.mark.parametrize("body", ["¿Nos vemos mañana a las 9:30?", "¿Nos vemos mañana a las 4pm?",
+                                  "¿Podemos vernos el viernes a las 9:30?"])
+def test_other_day_without_its_agenda_asks_user(ctx, world, user, body):
+    record = _proc(ctx, world, _incoming(user, body))
+    assert record.draft is None and record.user_question
+
+
+def test_tomorrow_without_time_does_not_propose_today_slot(ctx, world, user):
+    record = _proc(ctx, world, _incoming(user, "¿Nos vemos mañana?", contact=f.LUIS))
+    assert record.draft is None or "17:00" not in record.draft.body
+
+
+def test_plan_of_another_day_is_not_today(ctx, world, user):
+    tomorrow = world["plan"].model_copy(update={"day": date(2026, 12, 3)})
+    record = _proc(ctx, world, world["inbox"]["wa-104"], day_plan=tomorrow)
+    assert record.draft is None and record.user_question
+
+
+def test_generic_verb_does_not_match_task(ctx, world, user):
+    from jomai.core.models import Task, TaskCategory
+
+    tasks = [Task(user_id=user.id, title="Revisar facturas de proveedores",
+                  category=TaskCategory.WORK, estimated_minutes=60)]
+    plan = plan_day(ctx, tasks, []).data
+    record = _proc(ctx, world, _incoming(user, "Oye, ¿pudiste revisar lo del contrato?"),
+                   tasks=tasks, day_plan=plan)
+    assert record.draft is None and record.user_question
+
+
+def test_ambiguous_tasks_ask_user(ctx, world, user):
+    from jomai.core.models import Task, TaskStatus
+
+    done = Task(user_id=user.id, title="Revisar el algoritmo de velas", status=TaskStatus.DONE)
+    record = _proc(ctx, world, world["inbox"]["wa-104"], tasks=[*world["tasks"], done])
+    assert record.draft is None and "algoritmo" in record.user_question
+
+
+def test_past_block_is_not_promised(ctx, world):
+    later = ctx.model_copy(update={"now": f.local(2026, 12, 2, 15)})
+    record = _proc(later, world, world["inbox"]["wa-104"])
+    assert record.draft is None and record.user_question
+
+
+def test_action_promises_block_end_and_formal_usted(ctx, world, user):
+    from jomai.core.models import Channel, Contact, Task, TaskCategory
+
+    tasks = [Task(user_id=user.id, title="Enviar cotización del servicio",
+                  category=TaskCategory.WORK, estimated_minutes=60, urgency=5, impact=5)]
+    plan = plan_day(ctx, tasks, []).data  # 9:00–10:00
+    pedro = Contact(name="Pedro Gómez", address="pedro@cliente.example")
+    message = _incoming(user, "Buenos días, ¿me podría enviar la cotización del servicio?",
+                        contact=pedro, channel=Channel.EMAIL)
+    body = _proc(ctx, world, message, tasks=tasks, day_plan=plan).draft.body
+    assert "10:00" in body and "9:00" not in body
+    assert "días" in body and "te paso" not in body
+
+
+def test_inbox_signals_follow_record_order(ctx, world):
+    inbox = list(world["inbox"].values())
+    args = (world["profiles"], world["sent"], world["plan"], world["tasks"])
+    a = process_inbox(ctx, inbox, *args).signals
+    b = process_inbox(ctx, list(reversed(inbox)), *args).signals
+    assert a == b

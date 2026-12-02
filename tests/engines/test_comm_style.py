@@ -84,3 +84,16 @@ def test_lexicon_excludes_greeting_and_closing_words(profiles):
 def test_overly_courteous_is_robotic_at_work(profiles):
     text = "Por supuesto, con mucho gusto nos reunimos a las 15:00."
     assert naturalness(text, profiles[X.WORK], []) < 0.8
+
+
+def test_users_own_habitual_phrase_is_not_banned(ctx, user):
+    from datetime import timedelta
+
+    from jomai.core.models import Channel, Contact, SentMessage
+
+    client = Contact(name="Laura", address="laura@cliente.example", relationship="cliente")
+    sent = [SentMessage(user_id=user.id, channel=Channel.EMAIL, recipient=client,
+                        body=f"Hola Laura, te envío la versión {i}. Quedo atento a tus comentarios.",
+                        sent_at=f.local(2026, 11, 1, 9) + timedelta(days=i)) for i in range(4)]
+    work = next(p for p in build_style_profiles(ctx, sent).data if p.context == X.WORK)
+    assert "quedo atento a tus comentarios" not in work.banned_phrases
