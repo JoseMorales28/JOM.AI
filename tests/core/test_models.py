@@ -305,3 +305,37 @@ def test_coach_models():
     with pytest.raises(ValidationError):
         m.TraderProfile(user_id=uid, precision_index=0.5, learning_factor=0.5, trades_evaluated=0,
                         errors=[], volume_ratio_min=1.5, min_confidence=0.6)
+
+
+def test_messaging_models():
+    from jomai.core.models import (
+        ConversationContext,
+        MessageAnalysis,
+        MessageCategory,
+        MessageClassification,
+        MessageIntent,
+        ProcessingRecord,
+        StyleProfile,
+    )
+
+    user = f.make_user()
+    profile = StyleProfile(user_id=user.id, context=ConversationContext.WORK, avg_words=18,
+                           formality=0.6, emoji_rate=0, greetings={"hola {nombre},": 3},
+                           lexicon={"dale": 4}, banned_phrases=["en conclusion"])
+    assert StyleProfile.model_validate_json(profile.model_dump_json()) == profile
+    msg = f.make_inbox(user)[0]
+    analysis = MessageAnalysis(message_id=msg.id, context=ConversationContext.WORK,
+                               intent=MessageIntent.DELIVERY_CONFIRMATION, importance=8.5,
+                               requires_immediate_action=True)
+    classification = MessageClassification(message_id=msg.id, priority=PriorityLevel.HIGH,
+                                           category=MessageCategory.URGENT, urgency_score=0.85,
+                                           requires_reply=True)
+    record = ProcessingRecord(user_id=user.id, message_id=msg.id, analysis=analysis,
+                              classification=classification)
+    assert record.draft is None and record.discarded == []
+    assert ProcessingRecord.model_validate_json(record.model_dump_json()) == record
+    with pytest.raises(ValidationError):
+        analysis.model_copy(update={}).model_validate({**analysis.model_dump(), "importance": 11})
+    assert len(f.make_sent_history(user)) >= 20
+    assert len(f.make_inbox(user)) >= 8
+    assert f.make_comm_tasks(user)

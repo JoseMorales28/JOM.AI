@@ -25,10 +25,20 @@ from .base import (
 from .communication import (
     Channel,
     Contact,
+    ConversationContext,
+    DeliveryMode,
+    DiscardedDraft,
+    DiscardReason,
     DraftReply,
     IncomingMessage,
+    LearningUpdate,
+    MessageAnalysis,
     MessageCategory,
     MessageClassification,
+    MessageIntent,
+    ProcessingRecord,
+    SentMessage,
+    StyleProfile,
     Tone,
 )
 from .daily_life import (
