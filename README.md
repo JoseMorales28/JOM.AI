@@ -13,7 +13,7 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 | 1 | Estructura del proyecto + modelos de datos unificados | ✅ Aprobado |
 | 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | ✅ Aprobado |
 | 3 | Motor 2 — Bienestar digital, sueño y desconexión | ✅ Aprobado |
-| 4 | Motor 3 — Finanzas y generador de PDF | 🔍 En revisión (PR) |
+| 4 | Motor 3 — Finanzas: clasificador multimoneda + reportes en la app | 🔍 En revisión (PR) |
 | 5 | Motor 4 — Análisis técnico de velas | ⏳ |
 | 6 | Motor 5 — Clasificador y borradores Email/WhatsApp | ⏳ |
 | 7 | Orquestador Central de IA | ⏳ |
@@ -23,7 +23,7 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev,reports]"
+pip install -e ".[dev]"
 pytest
 ```
 
@@ -34,5 +34,5 @@ Requiere Python 3.11 o superior.
 ```bash
 python scripts/demo_motor1_vida_diaria.py   # Motor 1: tareas priorizadas, plan del día y lista de compras
 python scripts/demo_motor2_sueno.py         # Motor 2: evaluación del sueño y bloqueo automático de apps
-python scripts/demo_motor3_finanzas.py      # Motor 3: clasificación, resumen multimoneda y PDFs en reports_out/
+python scripts/demo_motor3_finanzas.py      # Motor 3: clasificación, resumen multimoneda y los tres reportes de la app
 ```

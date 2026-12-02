@@ -91,7 +91,7 @@ jom.ai/
 |---|---|---|---|
 | 1 Vida diaria | `Task`, `Reminder`, `CalendarEvent`, `WeeklyMenu` | tareas con `priority_score`, `DayPlan` (agenda sin solapes + tareas en huecos + `RescheduleProposal` pendientes), `ShoppingList` | `SCHEDULE_CONFLICT`, `DEADLINE_RISK` |
 | 2 Bienestar | `DailyDeviceActivity`, `SleepPreferences`, `RegionalSettings`, `DisconnectPreferences` | `SleepAssessment`, `AppBlockRule` (auto) | `SLEEP_DEFICIT`, `HIGH_SCREEN_TIME`, `LOW_ENERGY` |
-| 3 Finanzas | `Transaction`, `Budget`, `ReportRequest`, `ExchangeRate` (BCV, BCV euro, Binance P2P, paralelo) | transacciones clasificadas, `MonthlySummary`, `GeneratedReport` | `BUDGET_OVERRUN`, `UNUSUAL_EXPENSE` |
+| 3 Finanzas | `Transaction`, `Budget`, `ReportRequest`, `ExchangeRate` (BCV, BCV euro, Binance P2P, paralelo) | transacciones clasificadas, `MonthlySummary`, `ExecutiveReport`, `DetailedReport`, `ComparisonReport` (reportes en la app) | `BUDGET_OVERRUN`, `UNUSUAL_EXPENSE` |
 | 4 Mercado | `Candle[]`, `WatchlistItem` | `PatternDetection`, `IndicatorSnapshot`, `TradeAlert` | `TRADE_ALERT` |
 | 5 Comunicación | `IncomingMessage` | `MessageClassification`, `DraftReply` | `URGENT_MESSAGE` |
 | Orquestador | `Signal[]`, `DailyContext` | `OrchestratorAction` | — |

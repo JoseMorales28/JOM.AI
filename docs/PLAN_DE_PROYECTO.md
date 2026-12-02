@@ -10,7 +10,7 @@ La aplicación está concebida como un ecosistema unificado impulsado por un Nú
 - **Módulo de Vida Diaria:** Gestiona la logística personal de manera proactiva. Incluye la organización de tareas diarias con jerarquización inteligente, un sistema de recordatorios ordenados por prioridad, gestión de eventos personales y de salud, así como la planificación semanal de comidas con generación automática e inteligente del carrito de compras.
 - **Módulo de Comunicación:** Diseñado para optimizar la interacción digital. Lee, procesa y filtra correos electrónicos entrantes y mensajes de WhatsApp, clasificándolos por grado de urgencia y redactando borradores de respuesta automáticos contextualizados.
 - **Módulo de Bienestar Digital y Salud:** Enfocado en la preservación de la salud física y mental. Gestiona bloques de desconexión digital programada, realiza el monitoreo en segundo plano del tiempo de uso de pantalla y analiza la calidad del rendimiento del sueño tomando como referencia la zona horaria y patrones habituales del usuario.
-- **Módulo Financiero y Bursátil:** Administra el presupuesto y los gastos mensuales del usuario, emite reportes dinámicos parametrizables en formato PDF y cuenta con una sección especializada en análisis técnico de activos (criptomonedas y acciones) mediante reconocimiento de patrones de velas japonesas (candlesticks) con alertas contextuales de compra y venta.
+- **Módulo Financiero y Bursátil:** Administra el presupuesto y los gastos mensuales del usuario, muestra reportes dinámicos parametrizables dentro de la propia app y cuenta con una sección especializada en análisis técnico de activos (criptomonedas y acciones) mediante reconocimiento de patrones de velas japonesas (candlesticks) con alertas contextuales de compra y venta.
 
 ## 2. Fase 1: Algoritmos y Lógica (Backend e Inteligencia Artificial)
 Esta fase inicial se centra en el desarrollo y validación independiente de los 5 motores lógicos esenciales de la plataforma antes de integrar capas de interfaz visual.
@@ -25,9 +25,9 @@ Esta fase inicial se centra en el desarrollo y validación independiente de los 
 - **Normalización Geográfica:** Ajuste de métricas considerando la zona horaria registrada del usuario e indicadores de ritmos circadianos.
 - **Modo Desconexión:** Cálculo del índice de descanso y ejecución automática de reglas para bloquear aplicaciones distractoras en períodos de recuperación programados.
 
-### Motor de Finanzas y Generador de Reportes PDF
+### Motor de Finanzas y Reportes en la App
 - **Clasificación de Gastos:** Categorización automatizada de transacciones (gastos fijos, variables, recurrentes y extraordinarios).
-- **Motor Documental PDF:** Motor dinámico de renderizado que compila datos financieros en reportes en PDF descargables. La estructura del documento se adapta según la modalidad seleccionada por el usuario:
+- **Reportes en la App:** El motor calcula los datos de cada reporte y la sección de Finanzas de la app los muestra directamente (sin generar archivos). El contenido se adapta según la modalidad seleccionada por el usuario:
 - **Reporte Ejecutivo:** Resumen conciso de alto nivel con kpis principales.
 - **Reporte Detallado:** Desglose exhaustivo por categorías, comercios y fechas.
 - **Reporte Comparativo:** Análisis evolutivo respecto a meses o períodos anteriores.
@@ -84,7 +84,7 @@ Muestra de borradores sugeridos en pantalla con opción de edición rápida y bo
 
 ### Pantalla 4 — Finanzas e Inversiones
 Dividida en dos bloques de análisis operacional:
-- **Administración de Gastos:** Control de balance mensual, presupuestos por categoría y un menú desplegable para configurar, generar y descargar el reporte dinámico en PDF.
+- **Administración de Gastos:** Control de balance mensual, presupuestos por categoría y una sección de reportes donde se elige y consulta el reporte (Ejecutivo, Detallado o Comparativo) dentro de la app.
 - **Análisis de Mercado:** Gráficos interactivos con lectura de candlesticks, panel de configuración de activos en seguimiento (criptomonedas/acciones) e historial detallado de notificaciones operativas.
 
 ## 5. Fase 4: Hoja de Ruta y Plan de Desarrollo por Sprints
@@ -92,7 +92,7 @@ Dividida en dos bloques de análisis operacional:
 | Sprint | Enfoque | Entregables | Resultado |
 |---|---|---|---|
 | Sprint 1 | Cimientos y Vida Diaria | • Configuración de la base de datos unificada.<br>• Módulo de autenticación de usuarios.<br>• Implementación del Núcleo Básico de IA.<br>• Motor de tareas por prioridad y eventos de salud.<br>• Planificador de comidas y generador del carrito. | Aplicación funcional capaz de organizar la rutina diaria y logística personal del usuario. |
-| Sprint 2 | Finanzas y Reportes | • Módulo de administración de gastos y presupuesto.<br>• Motor de clasificación de transacciones.<br>• Motor de generación de PDF dinámico.<br>• Selector de tipo de reporte (Ejecutivo, Detallado, Comparativo). | Sistema de control financiero completo con capacidad de exportación de reportes personalizados. |
+| Sprint 2 | Finanzas y Reportes | • Módulo de administración de gastos y presupuesto.<br>• Motor de clasificación de transacciones.<br>• Motor de reportes en la app (datos ya calculados para la pantalla).<br>• Selector de tipo de reporte (Ejecutivo, Detallado, Comparativo). | Sistema de control financiero completo con reportes personalizados consultables en la app. |
 | Sprint 3 | Bienestar y Comunicación | • Conexión con APIs de actividad digital (Screen Time / UsageStats).<br>• Algoritmo de análisis de descanso ajustado por región.<br>• Integración con APIs de Gmail y WhatsApp.<br>• Generador de borradores contextuales de respuesta. | Asistente de comunicación y monitor activo de salud digital e higiene del descanso. |
 | Sprint 4 | Inversiones y Conexión Total | • Motor de ingesta de datos financieros en tiempo real.<br>• Algoritmo de detección de patrones de candlesticks.<br>• Sistema global de notificaciones push de compra/venta.<br>• Orquestación integral de la IA conectando todos los módulos. | Ecosistema integral operando de forma coordinada e interconectada en tiempo real. |
 

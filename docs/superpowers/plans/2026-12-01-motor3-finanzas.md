@@ -1,5 +1,7 @@
 # Motor 3 — Finanzas y reportes PDF · Plan de implementación
 
+> **Nota (2026-12-02):** la parte PDF de este documento queda sustituida por `docs/superpowers/plans/2026-12-02-motor3-reportes-app.md`: los reportes se muestran en la app.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Conversión multimoneda por fecha y fuente, clasificador de transacciones, resumen mensual con presupuestos y PDFs Ejecutivo/Detallado/Comparativo.

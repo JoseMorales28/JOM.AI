@@ -1,5 +1,7 @@
 # Diseño — Paso 4 · Motor 3: Finanzas y reportes PDF
 
+> **Nota (2026-12-02):** la parte PDF de este documento queda sustituida por `docs/superpowers/specs/2026-12-02-motor3-reportes-app-design.md`: los reportes se muestran en la app.
+
 Estado: **aprobado por el usuario (2026-12-01)** · Rama: `fase1/paso4-finanzas`
 
 ## 1. Intención
