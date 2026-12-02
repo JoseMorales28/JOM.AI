@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
+    Contact,
     ConversationContext,
     DailyContext,
     EngineName,
@@ -58,7 +59,12 @@ REPLY_WINDOW = timedelta(hours=2)
 
 
 def context_of(message: IncomingMessage) -> ConversationContext:
-    relation = normalize(message.sender.relationship or "")
+    return context_for_contact(message.sender)
+
+
+def context_for_contact(contact: Contact) -> ConversationContext:
+    """Contexto relacional por la relación del contacto (desconocida ⇒ formal)."""
+    relation = normalize(contact.relationship or "")
     if relation in WORK_RELATIONS:
         return X.WORK
     if relation in CLOSE_RELATIONS:
