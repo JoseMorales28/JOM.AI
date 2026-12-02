@@ -3,7 +3,7 @@
 Usuario de ejemplo en Caracas (America/Caracas, UTC-4).
 """
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -243,6 +243,117 @@ def make_candles(n: int = 30, symbol: str = "BTC") -> list[Candle]:
                           open=o, high=o * 1.006, low=o * 0.97, close=o * 1.005, volume=2_500))
     return candles
 
+
+
+# --- Escenarios de velas (Motor 4) -------------------------------------------
+
+_SCENARIO_START = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+class _Series:
+    """Constructor de series BTC D1 deterministas para los escenarios de velas."""
+
+    def __init__(self, price: float = 100_000.0) -> None:
+        self.candles: list[Candle] = []
+        self.price = price
+
+    def add(self, o: float, h: float, lo: float, c: float, volume: float = 1_000) -> "_Series":
+        self.candles.append(Candle(symbol="BTC", timeframe=Timeframe.D1,
+                                   open_time=_SCENARIO_START + timedelta(days=len(self.candles)),
+                                   open=o, high=h, low=lo, close=c, volume=volume))
+        self.price = c
+        return self
+
+    def trend(self, n: int, pct: float, volume: float = 1_000) -> "_Series":
+        """``n`` velas que mueven ``pct`` cada una, con sombras de 0,3 %."""
+        for _ in range(n):
+            o = self.price
+            c = o * (1 + pct)
+            self.add(o, max(o, c) * 1.003, min(o, c) * 0.997, c, volume)
+        return self
+
+    def hammer(self, volume: float = 2_500, body: float = 0.005, lower: float = 0.03) -> "_Series":
+        """Martillo alcista: cuerpo ``body``, sombra inferior ``lower`` y superior de 0,2 cuerpos."""
+        o = self.price
+        c = o * (1 + body)
+        return self.add(o, c + 0.2 * (c - o), o * (1 - lower), c, volume)
+
+    def confirm(self, pct: float, volume: float = 1_800) -> "_Series":
+        """Vela de confirmación que mueve ``pct`` desde el cierre anterior."""
+        o = self.price
+        c = o * (1 + pct)
+        return self.add(o, max(o, c) * 1.003, min(o, c) * 0.997, c, volume)
+
+
+def make_candle_scenarios() -> dict[str, list[Candle]]:
+    """Escenarios del Motor 4 (BTC, D1) con su resultado esperado con los umbrales por defecto.
+
+    Ver ``docs/superpowers/specs/2026-12-02-motor4-velas-design.md`` §7.
+    """
+    scenarios: dict[str, list[Candle]] = {}
+
+    # Martillo tras bajada, con volumen alto y vela de confirmación → 1 alerta BUY.
+    scenarios["hammer_confirmed"] = _Series().trend(28, -0.01).hammer().confirm(0.02).candles
+
+    # El martillo final de make_candles, sin vela de confirmación → 0 alertas.
+    scenarios["hammer_unconfirmed"] = make_candles()
+
+    # Martillo confirmado pero débil: bajada suave y oscilante (RSI neutro), lejos del soporte (una
+    # mecha profunda anterior lo marca muy abajo) y sin volumen → 0 alertas.
+    weak = _Series()
+    for k in range(14):
+        weak.trend(1, 0.01)
+        if k == 7:  # mecha profunda: fija el soporte muy por debajo del martillo
+            o = weak.price
+            weak.add(o, o * 1.02, o * 0.92, o * 0.985)
+        else:
+            weak.trend(1, -0.015)
+    scenarios["hammer_weak"] = weak.hammer(volume=1_000, body=0.002, lower=0.005).confirm(
+        0.005, volume=1_000).candles
+
+    # Envolvente bajista en techo + confirmación → 1 alerta SELL.
+    up = _Series().trend(28, 0.01)
+    v1 = up.candles[-1]
+    up.add(v1.close * 1.002, v1.close * 1.004, v1.open * 0.993, v1.open * 0.995, 2_500)
+    scenarios["bearish_engulfing"] = up.confirm(-0.02).candles
+
+    # Estrella de la mañana: bajada, vela bajista larga, cuerpo pequeño, alcista sobre el medio.
+    ms = _Series().trend(27, -0.01)
+    o = ms.price
+    ms.add(o, o * 1.002, o * 0.97 * 0.998, o * 0.97)                     # v1: -3 %
+    o2 = ms.price * 0.998
+    ms.add(o2, o2 * 1.003, o2 * 0.997, o2 * 1.001)                        # v2: cuerpo 0,1 %
+    ms.add(ms.price, o * 0.997, ms.price * 0.998, o * 0.995, 2_500)       # v3: sobre el medio de v1
+    scenarios["morning_star"] = ms.confirm(0.015, 1_500).candles
+
+    # Estrella vespertina: espejo en subida.
+    es = _Series().trend(27, 0.01)
+    o = es.price
+    es.add(o, o * 1.03 * 1.002, o * 0.998, o * 1.03)                      # v1: +3 %
+    o2 = es.price * 1.002
+    es.add(o2, o2 * 1.003, o2 * 0.997, o2 * 0.999)                        # v2: cuerpo 0,1 %
+    es.add(es.price, es.price * 1.002, o * 1.003, o * 1.005, 2_500)       # v3: bajo el medio de v1
+    scenarios["evening_star"] = es.confirm(-0.015, 1_500).candles
+
+    # Doji «libélula» (sombra inferior larga) tras bajada: se detecta como DOJI, nunca como martillo.
+    dj = _Series().trend(28, -0.01)
+    o = dj.price
+    dj.add(o, o * 1.0005, o * 0.985, o * 1.0001, 2_500)
+    scenarios["doji"] = dj.confirm(0.003).candles  # vela pequeña: no forma estrella de la mañana
+
+    # Vela con forma de martillo tras subida → no es HAMMER.
+    scenarios["hammer_in_uptrend"] = _Series().trend(28, 0.01).hammer().confirm(0.02).candles
+
+    # Vela que es a la vez martillo y envolvente alcista, confirmada → una sola alerta.
+    he = _Series().trend(27, -0.01)
+    o = he.price
+    he.add(o, o * 1.001, o * 0.997 * 0.999, o * 0.997)                    # v1: bajista pequeña
+    o2 = he.price * 0.999
+    c2 = o * 1.001
+    he.add(o2, c2 * 1.001, o2 * 0.985, c2, 3_000)                         # v2: martillo envolvente
+    scenarios["hammer_engulfing"] = he.confirm(0.02).candles
+
+    return scenarios
 
 def make_btc() -> Asset:
     return Asset(symbol="BTC", asset_class=AssetClass.CRYPTO, quote_currency="USDT", exchange="BINANCE")
