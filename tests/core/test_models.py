@@ -282,3 +282,26 @@ def test_report_models():
                              average_previous_total=None, total_change=None, series=[],
                              by_category=[], biggest_change=None)
     assert m.ComparisonReport.model_validate_json(rep.model_dump_json()) == rep
+
+
+def test_coach_models():
+    import jomai.core.models as m
+
+    uid, t = f.make_user().id, f.make_candles()[-1].open_time
+    buy = m.UserTradeAction(user_id=uid, symbol="BTC", timeframe=m.Timeframe.D1,
+                            decision=m.TradeDecision.BUY, executed_at=t, price=100.0)
+    assert buy.alert_id is None
+    m.UserTradeAction(user_id=uid, symbol="BTC", timeframe=m.Timeframe.D1,
+                      decision=m.TradeDecision.WAIT, executed_at=t)  # espera sin precio: válida
+    with pytest.raises(ValidationError):  # venta sin precio
+        m.UserTradeAction(user_id=uid, symbol="BTC", timeframe=m.Timeframe.D1,
+                          decision=m.TradeDecision.SELL, executed_at=t)
+    with pytest.raises(ValidationError):  # quitar y reasignar a la vez
+        m.EvaluationCorrection(user_id=uid, action_id=buy.id, remove_error=True,
+                               error_code=m.TradeErrorCode.NO_PATTERN)
+    with pytest.raises(ValidationError):  # corrección vacía
+        m.EvaluationCorrection(user_id=uid, action_id=buy.id)
+    assert m.TradeErrorCode.NO_CONFIRMATION.value == "ERR_SIN_CONFIRMACION"
+    with pytest.raises(ValidationError):
+        m.TraderProfile(user_id=uid, precision_index=0.5, learning_factor=0.5, trades_evaluated=0,
+                        errors=[], volume_ratio_min=1.5, min_confidence=0.6)
