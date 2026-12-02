@@ -1,6 +1,6 @@
 # Diseño — Paso 5b · Motor 4: coach de trading
 
-Estado: **borrador para revisión del usuario** · Rama: `fase1/paso5-velas-coach`
+Estado: **aprobado por el usuario (2026-12-02)** · Rama: `fase1/paso5-velas-coach`
 
 Continúa `2026-12-02-motor4-velas-design.md` (5a, ya fusionado) y su §9. Base de ideas: documento del
 usuario «Arquitectura y Estructura de Datos — Algoritmo JomAI Candlesticks» (motor de error dual, ajuste
@@ -174,7 +174,7 @@ otro símbolo/temporalidad o fuera del rango de velas: se ignoran con warning.
 
 Para cada acción, con umbrales **por defecto**:
 1. **Vela de entrada** `e`: la que contiene `executed_at` (`open_time ≤ t < open_time + duración`).
-2. **Patrón de contexto**: el patrón no doji con última vela en `[e − 3, e]` más reciente (empate: mayor
+2. **Patrón de contexto**: el patrón no doji con última vela en `[e − 6, e]` más reciente (empate: mayor
    fuerza, luego orden del enum). Solo se usan velas hasta `e` para decidirlo.
 3. **Error** (BUY/SELL), con los pesos aprobados:
 
@@ -261,7 +261,8 @@ Para el feedback de cada operación se usa la frecuencia del código **hasta esa
 
 ## 8. Decisiones tomadas por Claude (revisables)
 
-- Patrón de contexto: el más reciente en las 3 últimas velas hasta la entrada.
+- Patrón de contexto: el más reciente en las 6 últimas velas hasta la entrada (con 3, `ERR_ENTRADA_TARDIA`
+  —más de 2 velas tras la confirmación— nunca podría darse: el patrón ya habría salido de la ventana).
 - Ventana de 5 velas tras la vela de entrada; objetivo y stop en la misma vela cuentan como stop.
 - Precisión inicial 0.5; factor 0.15; las esperas no mueven la precisión.
 - Recurrencia: ≥ 3 en las últimas 20 operaciones; ajustes +15 % de volumen y +0.05 de confianza (tope 0.8).
