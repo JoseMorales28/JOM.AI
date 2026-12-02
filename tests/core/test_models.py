@@ -266,3 +266,19 @@ def test_device_activity_reversed_in_repeated_hour_rejected():
     # 01:15 EST (06:15Z) → 01:30 EDT (05:30Z): en hora de pared «avanza», en tiempo real no.
     with pytest.raises(ValidationError):
         _activity(_ny(2026, 11, 1, 1, 15, fold=1), _ny(2026, 11, 1, 1, 30))
+
+
+def test_report_models():
+    import jomai.core.models as m
+
+    assert not hasattr(m, "GeneratedReport")
+    assert m.ReportType.DETAILED.value == "detailed"
+    req = m.ReportRequest(user_id=f.make_user().id, report_type=m.ReportType.DETAILED, period="2026-11")
+    assert req.group_by == m.ReportGrouping.CATEGORY and req.nature_filter is None
+    assert "include_charts" not in m.ReportRequest.model_fields
+    usd = m.Money(amount=Decimal(1))
+    rep = m.ComparisonReport(user_id=req.user_id, period="2026-11", currency="USD",
+                             rate_source=m.RateSource.BCV, compared_months=[], current_total=usd,
+                             average_previous_total=None, total_change=None, series=[],
+                             by_category=[], biggest_change=None)
+    assert m.ComparisonReport.model_validate_json(rep.model_dump_json()) == rep

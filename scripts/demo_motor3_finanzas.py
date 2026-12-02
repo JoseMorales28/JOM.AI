@@ -1,6 +1,6 @@
-"""Demo del Motor 3 — Finanzas y reportes PDF, con los datos simulados de ``tests/mocks``.
+"""Demo del Motor 3 — Finanzas y reportes en la app, con los datos simulados de ``tests/mocks``.
 
-Ejecuta:  python scripts/demo_motor3_finanzas.py   (los PDF quedan en reports_out/)
+Ejecuta:  python scripts/demo_motor3_finanzas.py
 """
 
 import sys
@@ -11,15 +11,33 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 
+MONTH_NAMES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+               "septiembre", "octubre", "noviembre", "diciembre")
+CATEGORY_LABELS = {
+    "housing": "Vivienda", "utilities": "Servicios", "groceries": "Mercado", "dining": "Restaurantes",
+    "transport": "Transporte", "health": "Salud", "education": "Educación",
+    "entertainment": "Entretenimiento", "subscriptions": "Suscripciones", "shopping": "Compras",
+    "debt": "Deudas", "savings_investment": "Ahorro e inversión", "income": "Ingresos",
+    "other": "Otros",
+}
+NATURE_LABELS = {"fixed": "Fijo", "variable": "Variable", "recurring": "Recurrente",
+                 "extraordinary": "Extraordinario"}
+RATE_LABELS = {"bcv": "BCV", "binance_p2p": "Binance P2P", "parallel": "Paralelo"}
+
+
+def fmt(amount) -> str:
+    """Formato es-VE: 1.500,00."""
+    return f"{amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def title(text: str) -> None:
     print(f"\n{'=' * 72}\n{text}\n{'=' * 72}")
 
 
 def main() -> None:
     # Importes tras ajustar sys.path para poder ejecutar el script sin instalar el paquete.
-    from jomai.core.models import DailyContext, RateSource, ReportRequest, ReportType
-    from jomai.engines.finance import classify_transactions, generate_report, summarize_month
-    from jomai.engines.finance.reports import CATEGORY_LABELS, NATURE_LABELS, RATE_LABELS, fmt
+    from jomai.core.models import DailyContext, RateSource
+    from jomai.engines.finance import classify_transactions, summarize_month
     from tests.mocks import factories as f
 
     user = f.make_user()
@@ -52,13 +70,6 @@ def main() -> None:
     title("3) Señales del clasificador")
     for sig in classified.signals:
         print(f"  ⚠ {sig.type.value} (severidad {sig.severity}): {sig.payload}")
-
-    title("4) Reportes PDF")
-    out = ROOT / "reports_out"
-    for report_type in ReportType:
-        request = ReportRequest(user_id=user.id, report_type=report_type, period="2026-11")
-        report = generate_report(ctx, request, history, budgets, rates, out).data
-        print(f"  {report_type.value:<22} {report.page_count} pág.  {report.file_path}")
 
 
 if __name__ == "__main__":
