@@ -22,8 +22,8 @@ backend)**: todo se prueba con datos simulados antes de construir interfaces.
 | 3 | Motor 2 — Sueño y desconexión: rendimiento de sueño con telemetría del dispositivo + zona horaria; ajuste automático de bloqueo de apps ante déficit | ✅ Aprobado |
 | 4 | Motor 3 — Finanzas: clasificador multimoneda (fijo/variable/recurrente/extraordinario) + reportes en la app (Ejecutivo / Detallado / Comparativo) | ✅ Aprobado |
 | 5 | Motor 4 — Velas OHLCV: 5a señales y alertas (Martillo, Envolventes, Doji, Estrellas + RSI y medias móviles, vela de confirmación, pocos falsos positivos) · 5b coach (resultado por ATR, error usuario/mercado, perfil, correcciones y notas del usuario) | ✅ Aprobado |
-| 6 | Motor 5 — Email/WhatsApp: contexto e importancia, spam, perfil de estilo por contexto, borradores por plantillas con filtro anti-ambigüedad/anti-robot (aprobación con un toque) y aprendizaje por contraste | 🔍 En revisión (PR) |
-| 7 | Orquestador Central: reglas transversales sobre las señales de los motores | ⏳ |
+| 6 | Motor 5 — Email/WhatsApp: contexto e importancia, spam, perfil de estilo por contexto, borradores por plantillas con filtro anti-ambigüedad/anti-robot (aprobación con un toque) y aprendizaje por contraste | ✅ Aprobado |
+| 7 | Orquestador Central: reglas transversales sobre las señales de los motores | ⏭️ Siguiente |
 
 ## Stack
 Python 3.11+, Pydantic v2, pytest. Más adelante FastAPI, SQLite (pruebas) → PostgreSQL.
@@ -36,3 +36,6 @@ Python 3.11+, Pydantic v2, pytest. Más adelante FastAPI, SQLite (pruebas) → P
 - Fechas siempre con zona horaria (por defecto `America/Caracas`); dinero con `Money` (Decimal).
 - Lo que afecta a terceros o al dinero (borradores, alertas de inversión) nace en `ApprovalStatus.PENDING`.
 - Ejecuta `pytest` antes de cada commit; no entregues un paso con pruebas fallando.
+
+## Preferencias de trabajo
+- El plan evoluciona según las peticiones del usuario: los cambios y algoritmos que él diseña y aprueba son parte del plan, no desviaciones; al analizar el avance, compáralo con el plan vigente, no con el original.
