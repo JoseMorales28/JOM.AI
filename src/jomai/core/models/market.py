@@ -134,7 +134,11 @@ class TradeAlert(UserOwned):
     pattern: PatternDetection
     indicators: IndicatorSnapshot
     confirmations: list[str] = Field(
-        default_factory=list, description="p. ej. ['rsi<30', 'close>ema_slow']"
+        default_factory=list, description="Confirmaciones cumplidas, p. ej. ['vela_confirmacion']."
+    )
+    unmet_confirmations: list[str] = Field(
+        default_factory=list,
+        description="Confirmaciones evaluadas que no se cumplieron, p. ej. ['volumen_alto'].",
     )
     confidence: Score
     price_at_signal: float = Field(gt=0)
