@@ -12,7 +12,7 @@ EMOJI = re.compile(
     "[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f000-\U0001f2ff❤♥]"
 )
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?¡¿])\s+|\n+")
-CLAUSE_SPLIT = re.compile(r"[.,;:!?¡¿\n]+")
+CLAUSE_SPLIT = re.compile(r"[.,;!?¡¿\n]+|:(?!\d)")
 
 _STOPWORDS_TEXT = """
 a al algo ante antes asi aun bien como con cual cuando de del desde donde e el ella ellos
