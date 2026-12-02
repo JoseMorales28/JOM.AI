@@ -8,6 +8,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from jomai.core.models import (
+    SentMessage,
     Budget,
     ExchangeRate,
     ExpenseCategory,
@@ -456,4 +457,108 @@ def make_messages(user: User) -> list[IncomingMessage]:
                         sender=Contact(address="+584141234567"),
                         body="🔥 ¡Gana dinero fácil! Haz clic aquí",
                         received_at=local(2026, 12, 1, 18, 5)),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Motor 5 — mensajería: contactos, historial enviado, bandeja y tareas
+# ---------------------------------------------------------------------------
+
+ANA = Contact(name="Ana (Jefa)", address="ana@empresa.com", is_vip=True, relationship="jefe")
+CARLOS = Contact(name="Carlos (Socio Proyecto)", address="+584121112233", relationship="socio")
+MAMA = Contact(name="Mamá", address="+584142223344", relationship="mamá")
+LUIS = Contact(name="Luis", address="+584163334455", relationship="amigo")
+BANCO = Contact(name="Banco Mercantil", address="atencion@banco.example", relationship="banco")
+
+
+def make_sent_history(user: User) -> list[SentMessage]:
+    """Mensajes que José escribió él mismo (su estilo real por contexto)."""
+    wa, mail = Channel.WHATSAPP, Channel.EMAIL
+    rows = [
+        # Laboral: «Hola {nombre},», «dale/perfecto/revisamos/en concreto», sin emojis
+        (CARLOS, wa, "Hola Carlos, dale. Revisamos el modelo de datos hoy en la tarde. "
+                     "Cualquier cosa me avisas."),
+        (CARLOS, wa, "Hola Carlos, perfecto. En concreto falta probar el clasificador, mañana lo "
+                     "dejamos listo."),
+        (ANA, mail, "Hola Ana, ya te envié el informe. Revisamos los números en la reunión. "
+                    "Cualquier cosa me avisas."),
+        (ANA, mail, "Hola Ana, dale. Mañana a las 10 te paso las cifras. Cualquier cosa me avisas."),
+        (CARLOS, wa, "Dale, revisamos eso el jueves. En concreto necesito los datos de ventas."),
+        (CARLOS, wa, "Hola Carlos, perfecto. Ya subí los cambios al repositorio. "
+                     "Cualquier cosa me avisas."),
+        (ANA, mail, "Hola Ana, listo. El presupuesto queda en 1200 dólares, en concreto lo "
+                    "revisamos el lunes."),
+        (CARLOS, wa, "Hola Carlos, dale. Hoy a las 4 te paso el avance."),
+        (ANA, mail, "Hola Ana, perfecto. Revisamos la propuesta y te confirmo el viernes a las 9. "
+                    "Cualquier cosa me avisas."),
+        (CARLOS, wa, "Perfecto, en concreto lo dejamos listo hoy. Cualquier cosa me avisas."),
+        # Cercano: «Epa», «listo/va/de una», emojis, frases cortas
+        (LUIS, wa, "Epa Luis, de una 😄 nos vemos a las 8"),
+        (LUIS, wa, "Va, listo. Paso por ti a las 7 🙌"),
+        (MAMA, wa, "Epa ma, todo bien por aquí ❤️ ¿y tú?"),
+        (MAMA, wa, "Listo ma, mañana te llamo 😘"),
+        (LUIS, wa, "Jajaja de una, dale 😂"),
+        (MAMA, wa, "Va ma, el domingo voy a almorzar ❤️"),
+        (LUIS, wa, "Epa Luis, listo. ¿Dónde nos vemos?"),
+        (MAMA, wa, "Epa ma, ya llegué 🙌"),
+        (LUIS, wa, "De una, va 👍"),
+        (MAMA, wa, "Listo, te aviso cuando salga 😘"),
+        # Formal: «Buenos días,», frases completas
+        (BANCO, mail, "Buenos días, les escribo para solicitar la constancia de saldo de mi "
+                      "cuenta. Quedo atento, gracias."),
+        (BANCO, mail, "Buenos días, adjunto el comprobante de pago de la tarjeta. Por favor "
+                      "confirmar la recepción. Gracias."),
+        (BANCO, mail, "Buenos días, ¿podrían indicarme el horario de atención de la agencia de "
+                      "Chacao? Gracias."),
+    ]
+    start = local(2026, 11, 2, 9)
+    return [
+        SentMessage(user_id=user.id, channel=channel, recipient=contact, body=body,
+                    sent_at=start + timedelta(days=i))
+        for i, (contact, channel, body) in enumerate(rows)
+    ]
+
+
+def make_inbox(user: User) -> list[IncomingMessage]:
+    """Bandeja del miércoles 02/12/2026 (Caracas)."""
+    uid = user.id
+
+    def msg(ext, contact, channel, body, hh, mm=0, subject=None):
+        return IncomingMessage(user_id=uid, channel=channel, external_id=ext, sender=contact,
+                               subject=subject, body=body, received_at=local(2026, 12, 2, hh, mm))
+
+    wa, mail = Channel.WHATSAPP, Channel.EMAIL
+    return [
+        msg("wa-104", CARLOS, wa, "Oye, ¿pudiste revisar lo del algoritmo? Avísame si lo dejamos "
+                                  "listo hoy.", 8, 10),
+        msg("gm-201", ANA, mail, "José, necesito las cifras del trimestre antes de las 9am.", 7, 30,
+            subject="URGENTE: cifras para la reunión"),
+        msg("wa-105", LUIS, wa, "¿Nos vemos más tarde?", 8, 12),
+        msg("wa-106", MAMA, wa, "Hola mijo, ¿cómo va todo? 😘", 8, 5),
+        msg("wa-107", CARLOS, wa, "¿Estás libre hoy a las 3pm para revisar el presupuesto?", 8, 14),
+        msg("wa-108", CARLOS, wa, "¿Podemos vernos hoy a las 9:30 para lo del clasificador?", 8, 15),
+        msg("gm-202", BANCO, mail, "Estimado cliente, le informamos que su estado de cuenta de "
+                                   "noviembre ya está disponible en línea.", 6, 0,
+            subject="Estado de cuenta disponible"),
+        msg("gm-203", Contact(name="Tienda Online", address="news@tienda.example"), mail,
+            "Oferta exclusiva: 30% de descuento en tu suscripción. Si no deseas recibir más "
+            "correos, puedes darte de baja.", 6, 30, subject="Solo por hoy"),
+        msg("wa-779", Contact(address="+584147654321"), wa,
+            "🔥 ¡Gana dinero fácil! Haz clic aquí http://bit.ly/xyz", 7, 0),
+        msg("gm-204", Contact(name="Pedro Gómez", address="pedro@cliente.example"), mail,
+            "Hola, ¿me podría enviar la cotización del servicio?", 8, 0,
+            subject="Cotización"),
+    ]
+
+
+def make_comm_tasks(user: User) -> list[Task]:
+    """Tareas que el Motor 5 consulta para no inventar respuestas."""
+    uid = user.id
+    return [
+        Task(user_id=uid, title="Preparar cifras del trimestre", category=TaskCategory.WORK,
+             urgency=5, impact=5, energy_required=3, estimated_minutes=60,
+             due_at=local(2026, 12, 2, 9)),
+        Task(user_id=uid, title="Revisar el algoritmo de mensajería", category=TaskCategory.WORK,
+             urgency=4, impact=4, energy_required=3, estimated_minutes=90,
+             due_at=local(2026, 12, 2, 18)),
     ]
