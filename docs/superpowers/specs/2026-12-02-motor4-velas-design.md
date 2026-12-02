@@ -1,6 +1,6 @@
 # Diseño — Paso 5 · Motor 4: Velas (5a señales y alertas · 5b coach)
 
-Estado: **borrador para revisión del usuario** · Rama 5a: `fase1/paso5-velas-senales`
+Estado: **aprobado por el usuario (2026-12-02)** · Rama 5a: `fase1/paso5-velas-senales`
 
 Base de ideas: documento del usuario «Arquitectura y Estructura de Datos — Algoritmo JomAI Candlesticks»
 (capa base inmutable, motor de error dual, ajuste parcial acotado, feedback contextual). El usuario
@@ -51,7 +51,7 @@ Se entrega en **dos PR** (decisión del usuario): **5a** señales y alertas (est
 | Entrega del Paso 5 | **A) dos PR: 5a señales, 5b coach** · B) un PR · C) coach como motor aparte | **A** (usuario) |
 | Resultado de una señal (5b) | **A) objetivo/stop por volatilidad (ATR)** · B) % fijo · C) lo informa el usuario | **A** + apartado de feedback del usuario (usuario) |
 | Feedback del usuario (5b) | **1) corregir la evaluación** · **2) notas propias** · 3) valorar el feedback | **1 y 2** (usuario) |
-| Indicadores | **Python puro** · numpy/pandas · TA-Lib | **Python puro** (Claude: pocas velas por llamada, sin dependencias) |
+| Indicadores | **Python puro** · numpy/pandas · TA-Lib · otro lenguaje (Rust/C) | **Python puro** (Claude; el usuario permitió otros lenguajes si dan más eficiencia). Medido: 7 indicadores sobre 10 000 velas = 6,4 ms; ~0,2 ms a la escala real (~300 velas). `indicators.py` queda aislado tras funciones simples para migrarlo a numpy o Rust si en Fase 2 una medición lo justifica. |
 
 ## 5. Cambio de modelo (5a)
 
