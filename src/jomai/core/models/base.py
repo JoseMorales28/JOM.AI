@@ -9,7 +9,7 @@ Reglas del esquema:
 """
 
 import uuid
-from datetime import datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Self
@@ -161,24 +161,37 @@ class Money(JomModel):
 
 
 class TimeRange(JomModel):
-    """Intervalo de tiempo absoluto ``[start, end)``."""
+    """Intervalo de tiempo absoluto ``[start, end)``.
+
+    Validación, duración y solapamiento se calculan en tiempo real (UTC): Python
+    compara y resta en hora de pared dos ``datetime`` con el mismo ``ZoneInfo``, lo que
+    falla en los cambios de horario (p. ej. 01:30 EDT → 01:15 EST son 45 min reales).
+    """
 
     start: AwareDatetime
     end: AwareDatetime
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
-        if self.end <= self.start:
+        if self.end_utc <= self.start_utc:
             raise ValueError("TimeRange: 'end' debe ser posterior a 'start'")
         return self
 
     @property
+    def start_utc(self) -> datetime:
+        return self.start.astimezone(UTC)
+
+    @property
+    def end_utc(self) -> datetime:
+        return self.end.astimezone(UTC)
+
+    @property
     def duration(self) -> timedelta:
-        return self.end - self.start
+        return self.end_utc - self.start_utc
 
     def overlaps(self, other: "TimeRange") -> bool:
         """True si los intervalos se solapan (tocarse en el borde no cuenta)."""
-        return self.start < other.end and other.start < self.end
+        return self.start_utc < other.end_utc and other.start_utc < self.end_utc
 
 
 class TimeOfDayWindow(JomModel):

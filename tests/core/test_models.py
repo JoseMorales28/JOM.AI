@@ -1,7 +1,8 @@
 """Pruebas del esquema de datos unificado (Paso 1)."""
 
-from datetime import date, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -14,6 +15,7 @@ from jomai.core.models import (
     CalendarEvent,
     Candle,
     DailyContext,
+    DailyDeviceActivity,
     EngineName,
     EngineResult,
     Money,
@@ -56,8 +58,6 @@ def test_task_levels_are_bounded():
 
 
 def test_naive_datetime_rejected():
-    from datetime import datetime
-
     with pytest.raises(ValidationError):
         TimeRange(start=datetime(2026, 12, 1, 9), end=datetime(2026, 12, 1, 10))
 
@@ -207,3 +207,62 @@ def test_exchange_rate_models():
     assert len(f.make_exchange_rates()) == 24
     assert len(f.make_finance_history(user)) == 27
     assert len(f.make_budgets(user)) == 4
+
+
+# --- Cambios de horario (DST): TimeRange y DailyDeviceActivity comparan en tiempo real ---
+
+NY = ZoneInfo("America/New_York")
+
+
+def _ny(y: int, m: int, d: int, hh: int, mm: int = 0, fold: int = 0) -> datetime:
+    return datetime(y, m, d, hh, mm, tzinfo=NY, fold=fold)
+
+
+def test_time_range_inside_repeated_hour_is_valid():
+    # 1/11/2026: 01:30 EDT (05:30Z) → 01:15 EST (06:15Z) son 45 min reales.
+    tr = TimeRange(start=_ny(2026, 11, 1, 1, 30), end=_ny(2026, 11, 1, 1, 15, fold=1))
+    assert tr.duration == timedelta(minutes=45)
+
+
+def test_time_range_reversed_in_repeated_hour_rejected():
+    # 01:15 EST (06:15Z) → 01:30 EDT (05:30Z): en hora de pared «avanza», en tiempo real no.
+    with pytest.raises(ValidationError):
+        TimeRange(start=_ny(2026, 11, 1, 1, 15, fold=1), end=_ny(2026, 11, 1, 1, 30))
+
+
+def test_time_range_duration_is_real_time():
+    # 14/3/2027: de 01:00 EST a 04:00 EDT hay 2 h reales (3 h de reloj).
+    tr = TimeRange(start=_ny(2027, 3, 14, 1), end=_ny(2027, 3, 14, 4))
+    assert tr.duration == timedelta(hours=2)
+    # 1/11/2026: de 00:00 EDT a 03:00 EST hay 4 h reales.
+    assert TimeRange(start=_ny(2026, 11, 1, 0), end=_ny(2026, 11, 1, 3)).duration == timedelta(hours=4)
+
+
+def test_time_range_overlaps_in_real_time():
+    first = TimeRange(start=_ny(2026, 11, 1, 1, 0), end=_ny(2026, 11, 1, 1, 45))      # 05:00–05:45Z
+    second = TimeRange(start=_ny(2026, 11, 1, 1, 0, fold=1),                          # 06:00–06:30Z
+                       end=_ny(2026, 11, 1, 1, 30, fold=1))
+    assert not first.overlaps(second) and not second.overlaps(first)
+    across = TimeRange(start=_ny(2026, 11, 1, 1, 30), end=_ny(2026, 11, 1, 1, 15, fold=1))
+    assert across.overlaps(second) and second.overlaps(across)                        # 05:30–06:15Z
+    in_utc = TimeRange(start=datetime(2026, 11, 1, 5, 40, tzinfo=UTC),
+                       end=datetime(2026, 11, 1, 5, 50, tzinfo=UTC))
+    assert first.overlaps(in_utc) and not second.overlaps(in_utc)
+
+
+def _activity(first: datetime, last: datetime) -> DailyDeviceActivity:
+    return DailyDeviceActivity(user_id=f.make_user().id, activity_date=date(2026, 11, 1),
+                               first_interaction_at=first, last_interaction_at=last,
+                               screen_time_minutes=30)
+
+
+def test_device_activity_inside_repeated_hour_is_valid():
+    # 1/11/2026: 01:30 EDT (05:30Z) → 01:15 EST (06:15Z) son 45 min reales.
+    activity = _activity(_ny(2026, 11, 1, 1, 30), _ny(2026, 11, 1, 1, 15, fold=1))
+    assert activity.last_interaction_at.fold == 1
+
+
+def test_device_activity_reversed_in_repeated_hour_rejected():
+    # 01:15 EST (06:15Z) → 01:30 EDT (05:30Z): en hora de pared «avanza», en tiempo real no.
+    with pytest.raises(ValidationError):
+        _activity(_ny(2026, 11, 1, 1, 15, fold=1), _ny(2026, 11, 1, 1, 30))
