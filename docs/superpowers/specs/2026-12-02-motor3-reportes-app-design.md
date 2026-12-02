@@ -81,13 +81,13 @@ class CategoryChange(JomModel):
     average_previous: Money
     change: Money                          # current − average_previous (con signo)
 
-class _ReportBase(JomModel):               # campos comunes de los tres reportes
+class ReportBase(JomModel):                # campos comunes de los tres reportes
     user_id: uuid.UUID
     period: YearMonth
     currency: CurrencyCode
     rate_source: RateSource
 
-class ExecutiveReport(_ReportBase):
+class ExecutiveReport(ReportBase):
     total_income: Money
     total_expenses: Money
     savings: Money                         # ingresos − gastos (puede ser negativo)
@@ -98,14 +98,14 @@ class ExecutiveReport(_ReportBase):
     top_categories: list[CategoryTotal]    # 3 mayores, con budget_limit
     alerts: list[ReportAlert]
 
-class DetailedReport(_ReportBase):
+class DetailedReport(ReportBase):
     group_by: ReportGrouping
     nature_filter: ExpenseNature | None
     total: Money
     transaction_count: int = Field(ge=0)
     groups: list[TransactionGroup]
 
-class ComparisonReport(_ReportBase):
+class ComparisonReport(ReportBase):
     compared_months: list[YearMonth]       # meses anteriores con datos, cronológico
     current_total: Money
     average_previous_total: Money | None
