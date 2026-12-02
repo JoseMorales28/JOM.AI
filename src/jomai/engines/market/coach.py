@@ -17,12 +17,14 @@ from jomai.core.models import (
     EngineResult,
     ErrorAttribution,
     EvaluationCorrection,
+    RecurrentError,
     SignalDirection,
     Timeframe,
     TradeDecision,
     TradeErrorCode,
     TradeEvaluation,
     TradeOutcome,
+    TraderProfile,
     UserTradeAction,
     WatchlistItem,
 )
@@ -31,6 +33,7 @@ from .._common import stable_id
 from .alerts import PatternAssessment, _validate, alert_id, assess_patterns
 from .indicators import atr
 from .outcome import trade_outcome
+from .rules import SignalThresholds
 
 ERROR_WEIGHTS: dict[TradeErrorCode, float] = {
     TradeErrorCode.NO_PATTERN: 0.8,
@@ -50,6 +53,13 @@ DURATIONS = {
     Timeframe.H4: timedelta(hours=4), Timeframe.D1: timedelta(days=1),
     Timeframe.W1: timedelta(weeks=1),
 }
+INITIAL_PRECISION = 0.5
+DEFAULT_LEARNING_FACTOR = 0.15
+RECENT_TRADES = 20
+RECURRENT_FROM = 3
+VOLUME_STRICTNESS = 1.15
+CONFIDENCE_STEP = 0.05
+CONFIDENCE_CAP = 0.8
 _DIRECTION = {TradeDecision.BUY: SignalDirection.BUY, TradeDecision.SELL: SignalDirection.SELL}
 _DECISION = {SignalDirection.BUY: TradeDecision.BUY, SignalDirection.SELL: TradeDecision.SELL}
 _RANK = {p: i for i, p in enumerate(CandlePattern)}
@@ -179,3 +189,66 @@ def evaluate_trades(
             warnings.append(f"Corrección ignorada: la operación {action_id} no está evaluada.")
     return EngineResult[list[TradeEvaluation]](engine=EngineName.MARKET, user_id=ctx.user.id,
                                                data=evaluations, warnings=warnings)
+
+
+# ---------------------------------------------------------------------------
+# Perfil, recurrencia y umbrales personalizados
+# ---------------------------------------------------------------------------
+
+
+def _is_trade(ev: TradeEvaluation) -> bool:
+    return ev.decision != TradeDecision.WAIT
+
+
+def _recent_frequency(evaluations: list[TradeEvaluation], upto_index: int
+                      ) -> dict[TradeErrorCode, int]:
+    """Frecuencia de cada código en las últimas 20 compras/ventas hasta ``upto_index`` incluido."""
+    trades = [ev for ev in evaluations[:upto_index + 1] if _is_trade(ev)][-RECENT_TRADES:]
+    counts: dict[TradeErrorCode, int] = {}
+    for ev in trades:
+        if ev.error_code is not None:
+            counts[ev.error_code] = counts.get(ev.error_code, 0) + 1
+    return counts
+
+
+def _personalized(recurrent: set[TradeErrorCode]) -> tuple[float, float]:
+    base = SignalThresholds()
+    volume = base.volume_ratio_min * (VOLUME_STRICTNESS
+                                      if TradeErrorCode.NO_CONFIRMATION in recurrent else 1)
+    confidence = base.min_confidence
+    if recurrent & {TradeErrorCode.NO_PATTERN, TradeErrorCode.WEAK_PATTERN}:
+        confidence = min(CONFIDENCE_CAP, confidence + CONFIDENCE_STEP)
+    return round(volume, 4), round(confidence, 4)
+
+
+def build_trader_profile(
+    ctx: DailyContext, evaluations: list[TradeEvaluation],
+    learning_factor: float = DEFAULT_LEARNING_FACTOR,
+) -> EngineResult[TraderProfile]:
+    """Perfil recalculado desde el historial, en el orden recibido (cronológico desde
+    ``evaluate_trades``). Un error siempre baja (o mantiene) la precisión; las esperas no la mueven."""
+    if not 0.1 <= learning_factor <= 0.3:
+        raise ValueError("El factor de aprendizaje debe estar entre 0.1 y 0.3.")
+    precision = INITIAL_PRECISION
+    for ev in evaluations:
+        if _is_trade(ev):
+            # Sin error la puntuación es 1; con error, la precisión actual reducida por su peso:
+            # p ← p − f·peso·p, que siempre baja (con «1 − peso» un error leve la subía).
+            score = 1.0 if ev.error_magnitude == 0 else (1 - ev.error_magnitude) * precision
+            precision = round(precision + learning_factor * (score - precision), 4)
+    counts = _recent_frequency(evaluations, len(evaluations) - 1)
+    rank = {c: i for i, c in enumerate(TradeErrorCode)}
+    errors = [RecurrentError(code=code, frequency=n, is_recurrent=n >= RECURRENT_FROM)
+              for code, n in sorted(counts.items(), key=lambda x: (-x[1], rank[x[0]]))]
+    volume, confidence = _personalized({e.code for e in errors if e.is_recurrent})
+    profile = TraderProfile(
+        user_id=ctx.user.id, precision_index=precision, learning_factor=learning_factor,
+        trades_evaluated=sum(1 for ev in evaluations if _is_trade(ev)), errors=errors,
+        volume_ratio_min=volume, min_confidence=confidence)
+    return EngineResult[TraderProfile](engine=EngineName.MARKET, user_id=ctx.user.id, data=profile)
+
+
+def thresholds_for(profile: TraderProfile) -> SignalThresholds:
+    """Umbrales de alerta personalizados del usuario, para ``generate_trade_alerts``."""
+    return SignalThresholds(volume_ratio_min=profile.volume_ratio_min,
+                            min_confidence=profile.min_confidence)

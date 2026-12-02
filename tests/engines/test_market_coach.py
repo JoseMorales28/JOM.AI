@@ -12,12 +12,19 @@ from jomai.core.models import (
     EvaluationCorrection,
     TradeDecision,
     TradeErrorCode,
+    TradeEvaluation,
     TradeOutcome,
+    TraderProfile,
     UserTradeAction,
     WatchlistItem,
 )
 from jomai.engines._common import stable_id
-from jomai.engines.market import evaluate_trades
+from jomai.engines.market import (
+    build_trader_profile,
+    evaluate_trades,
+    generate_trade_alerts,
+    thresholds_for,
+)
 from tests.mocks import factories as f
 
 BUY, SELL, WAIT = TradeDecision.BUY, TradeDecision.SELL, TradeDecision.WAIT
@@ -170,3 +177,75 @@ def test_deterministic_ids(ctx, user, item):
     assert [e.id for e in a.data] == [stable_id("trade_eval", x.id) for x in actions]
     assert [e.model_dump() for e in a.data] == [e.model_dump() for e in b.data]
     assert a.signals == []
+
+
+# --- Perfil, recurrencia y umbrales -------------------------------------------
+
+
+def _ev(user, decision: TradeDecision, magnitude: float, code: TradeErrorCode | None) -> TradeEvaluation:
+    return TradeEvaluation(user_id=user.id, action_id=uuid.uuid4(), symbol="BTC",
+                           timeframe=f.make_candles()[0].timeframe, decision=decision,
+                           expected_decision=WAIT, error_code=code, error_magnitude=magnitude,
+                           attribution=ErrorAttribution.USER if code else ErrorAttribution.NONE)
+
+
+def test_precision_fold(ctx, user):
+    evs = [_ev(user, BUY, 0.75, E.NO_CONFIRMATION), _ev(user, BUY, 0, None),
+           _ev(user, SELL, 1.0, E.AGAINST_PATTERN)]
+    profile = build_trader_profile(ctx, evs).data
+    assert profile.precision_index == 0.448  # 0.5 → 0.4437 → 0.5271 → 0.448
+    assert (profile.trades_evaluated, profile.learning_factor) == (3, 0.15)
+
+
+def test_error_never_raises_precision(ctx, user):
+    for n_good in range(0, 12, 3):
+        prefix = [_ev(user, BUY, 0, None) for _ in range(n_good)]
+        before = build_trader_profile(ctx, prefix).data.precision_index
+        for code in E:
+            after = build_trader_profile(ctx, [*prefix, _ev(user, BUY, 0.3, code)]).data
+            assert after.precision_index <= before
+        waited = build_trader_profile(ctx, [*prefix, _ev(user, WAIT, 0, None)]).data
+        assert waited.precision_index == before
+
+
+def test_empty_history(ctx, user):
+    p = build_trader_profile(ctx, []).data
+    assert (p.precision_index, p.errors, p.volume_ratio_min, p.min_confidence, p.trades_evaluated) == (
+        0.5, [], 1.5, 0.6, 0)
+
+
+def test_recurrent_no_confirmation(ctx, user):
+    p = build_trader_profile(ctx, [_ev(user, BUY, 0.75, E.NO_CONFIRMATION)] * 3).data
+    [err] = p.errors
+    assert (err.code, err.frequency, err.is_recurrent) == (E.NO_CONFIRMATION, 3, True)
+    assert p.volume_ratio_min == pytest.approx(1.725) and p.min_confidence == 0.6
+
+
+def test_recurrent_no_pattern(ctx, user):
+    p = build_trader_profile(ctx, [_ev(user, BUY, 0.8, E.NO_PATTERN)] * 3).data
+    assert (p.min_confidence, p.volume_ratio_min) == (pytest.approx(0.65), 1.5)
+    both = [_ev(user, BUY, 0.8, E.NO_PATTERN)] * 3 + [_ev(user, BUY, 0.5, E.WEAK_PATTERN)] * 3
+    assert build_trader_profile(ctx, both).data.min_confidence == pytest.approx(0.65)
+    two = build_trader_profile(ctx, [_ev(user, BUY, 0.8, E.NO_PATTERN)] * 2).data
+    assert two.errors[0].is_recurrent is False and two.min_confidence == 0.6
+
+
+def test_window_of_20(ctx, user):
+    evs = [_ev(user, BUY, 0.75, E.NO_CONFIRMATION)] * 3 + [_ev(user, BUY, 0, None)] * 20
+    p = build_trader_profile(ctx, evs).data
+    assert p.errors == [] and p.volume_ratio_min == 1.5
+
+
+def test_invalid_learning_factor(ctx, user):
+    with pytest.raises(ValueError):
+        build_trader_profile(ctx, [], learning_factor=0.05)
+
+
+def test_personalized_thresholds_block_alert(ctx, user, item):
+    candles = list(_scenario("morning_star"))
+    candles[29] = candles[29].model_copy(update={"volume": 1_600})  # ratio de volumen 1,6
+    assert len(generate_trade_alerts(ctx, item, candles).data) == 1
+    strict = TraderProfile(user_id=user.id, precision_index=0.5, learning_factor=0.15,
+                           trades_evaluated=6, errors=[], volume_ratio_min=1.725,
+                           min_confidence=0.65)
+    assert generate_trade_alerts(ctx, item, candles, thresholds=thresholds_for(strict)).data == []

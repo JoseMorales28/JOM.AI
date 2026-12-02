@@ -16,7 +16,7 @@
 - Pesos de error: SIN_PATRON 0.8, CONTRA_PATRON 1.0, SIN_CONFIRMACION 0.75, PATRON_DEBIL 0.5, ENTRADA_TARDIA 0.3.
 - Resultado: ATR14 de la vela de entrada, objetivo +1.5·ATR, stop −1·ATR, 5 velas, empate → stop.
 - Contexto: patrón no doji con última vela en `[e − 6, e]`; alerta «existía» solo si `k < e`; tardía si `e − k > 2`.
-- Perfil: precisión inicial 0.5, `p += f·((1 − magnitud) − p)` a 4 decimales, `f ∈ [0.1, 0.3]` (0.15 por defecto); las esperas no la mueven.
+- Perfil: precisión inicial 0.5, `p += f·(puntuación − p)` a 4 decimales con puntuación 1 sin error y `(1 − magnitud)·p` con error (ver spec §6.3), `f ∈ [0.1, 0.3]` (0.15 por defecto); las esperas no la mueven.
 - Recurrencia: ≥ 3 en las últimas 20 operaciones BUY/SELL; SIN_CONFIRMACION → volumen × 1.15; SIN_PATRON o PATRON_DEBIL → confianza mínima + 0.05 (tope 0.8).
 - La evaluación usa `SignalThresholds()` por defecto. Textos de feedback en español (plantillas del spec §6.5).
 - Las 190 pruebas existentes siguen en verde. `pytest -q` antes de cada commit.

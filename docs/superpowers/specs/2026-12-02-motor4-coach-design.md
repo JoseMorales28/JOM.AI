@@ -207,7 +207,11 @@ Para cada acción, con umbrales **por defecto**:
 
 Recorre las evaluaciones en orden de `executed_at` (empate: id). Sin operaciones: precisión 0.5, sin
 errores y umbrales por defecto. Precisión inicial **0.5**. Por cada
-BUY/SELL: `puntuación = 1 − magnitud`; `p = p + f·(puntuación − p)` (4 decimales). Las esperas no mueven
+BUY/SELL: `p = p + f·(puntuación − p)` (4 decimales), con `puntuación = 1` sin error y
+`puntuación = (1 − magnitud)·p` con error, es decir `p ← p − f·magnitud·p`. *(Ajuste durante la
+implementación: con `puntuación = 1 − magnitud`, un error leve —p. ej. entrada tardía, 0.3— **subía**
+la precisión cuando era menor que 0.7, contra el anti-objetivo; lo detectó la prueba
+`test_error_never_raises_precision`.)* Las esperas no mueven
 la precisión. `learning_factor` fuera de `[0.1, 0.3]` → `ValueError`.
 
 ### 6.4 Errores recurrentes y umbrales personalizados
