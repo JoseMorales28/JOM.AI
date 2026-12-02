@@ -13,8 +13,8 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 | 1 | Estructura del proyecto + modelos de datos unificados | ✅ Aprobado |
 | 2 | Motor 1 — Vida diaria (priorización, agenda, comidas) | ✅ Aprobado |
 | 3 | Motor 2 — Bienestar digital, sueño y desconexión | ✅ Aprobado |
-| 4 | Motor 3 — Finanzas: clasificador multimoneda + reportes en la app | 🔍 En revisión (PR) |
-| 5 | Motor 4 — Análisis técnico de velas | ⏳ |
+| 4 | Motor 3 — Finanzas: clasificador multimoneda + reportes en la app | ✅ Aprobado |
+| 5 | Motor 4 — Velas: 5a señales y alertas · 5b coach | 🔍 5a en revisión (PR) · 5b ⏳ |
 | 6 | Motor 5 — Clasificador y borradores Email/WhatsApp | ⏳ |
 | 7 | Orquestador Central de IA | ⏳ |
 
@@ -35,4 +35,5 @@ Requiere Python 3.11 o superior.
 python scripts/demo_motor1_vida_diaria.py   # Motor 1: tareas priorizadas, plan del día y lista de compras
 python scripts/demo_motor2_sueno.py         # Motor 2: evaluación del sueño y bloqueo automático de apps
 python scripts/demo_motor3_finanzas.py      # Motor 3: clasificación, resumen multimoneda y los tres reportes de la app
+python scripts/demo_motor4_velas.py         # Motor 4: patrones de velas y alertas confirmadas por escenario
 ```
