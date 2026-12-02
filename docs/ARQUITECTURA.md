@@ -93,5 +93,6 @@ jom.ai/
 | 2 Bienestar | `DailyDeviceActivity`, `SleepPreferences`, `RegionalSettings`, `DisconnectPreferences` | `SleepAssessment`, `AppBlockRule` (auto) | `SLEEP_DEFICIT`, `HIGH_SCREEN_TIME`, `LOW_ENERGY` |
 | 3 Finanzas | `Transaction`, `Budget`, `ReportRequest`, `ExchangeRate` (BCV, BCV euro, Binance P2P, paralelo) | transacciones clasificadas, `MonthlySummary`, `ExecutiveReport`, `DetailedReport`, `ComparisonReport` (reportes en la app) | `BUDGET_OVERRUN`, `UNUSUAL_EXPENSE` |
 | 4 Mercado | `Candle[]`, `WatchlistItem`, `SignalThresholds` (umbrales de confirmación personalizables) | `PatternDetection`, `IndicatorSnapshot`, `TradeAlert` (con `confirmations` y `unmet_confirmations`, nace `PENDING`) | `TRADE_ALERT` |
+| 4 Mercado — coach | `UserTradeAction`, `EvaluationCorrection`, `TradingNote`, velas | `CoachReport` (`TradeEvaluation`, `TraderProfile` con umbrales personalizados, `CoachFeedback`) | — (sin señales) |
 | 5 Comunicación | `IncomingMessage` | `MessageClassification`, `DraftReply` | `URGENT_MESSAGE` |
 | Orquestador | `Signal[]`, `DailyContext` | `OrchestratorAction` | — |
