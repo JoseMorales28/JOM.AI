@@ -15,8 +15,8 @@ Desarrollo de un asistente personal completo: productividad, salud digital y fin
 | 3 | Motor 2 — Bienestar digital, sueño y desconexión | ✅ Aprobado |
 | 4 | Motor 3 — Finanzas: clasificador multimoneda + reportes en la app | ✅ Aprobado |
 | 5 | Motor 4 — Velas: 5a señales y alertas · 5b coach | ✅ Aprobado |
-| 6 | Motor 5 — Mensajería Email/WhatsApp: clasificación, estilo por contexto, borradores no robóticos y aprendizaje | 🔍 En revisión (PR) |
-| 7 | Orquestador Central de IA | ⏳ |
+| 6 | Motor 5 — Mensajería Email/WhatsApp: clasificación, estilo por contexto, borradores no robóticos y aprendizaje | ✅ Aprobado |
+| 7 | Orquestador Central de IA | ⏭️ Siguiente |
 
 ## Puesta en marcha
 
