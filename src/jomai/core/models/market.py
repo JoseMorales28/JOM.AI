@@ -5,6 +5,7 @@ indicadores son vectoriales y numéricos; el dinero del usuario sigue en
 ``Money``. Las alertas son informativas: JOM.AI no ejecuta órdenes.
 """
 
+import uuid
 from enum import StrEnum
 from typing import Self
 
@@ -143,3 +144,138 @@ class TradeAlert(UserOwned):
     confidence: Score
     price_at_signal: float = Field(gt=0)
     status: ApprovalStatus = ApprovalStatus.PENDING
+
+
+# ---------------------------------------------------------------------------
+# Coach de trading (Paso 5b)
+# ---------------------------------------------------------------------------
+
+
+class TradeDecision(StrEnum):
+    BUY = "buy"
+    SELL = "sell"
+    WAIT = "wait"
+
+
+class TradeErrorCode(StrEnum):
+    """Catálogo de errores del usuario aprobado (pesos en el motor)."""
+
+    NO_PATTERN = "ERR_SIN_PATRON"
+    AGAINST_PATTERN = "ERR_CONTRA_PATRON"
+    NO_CONFIRMATION = "ERR_SIN_CONFIRMACION"
+    WEAK_PATTERN = "ERR_PATRON_DEBIL"
+    LATE_ENTRY = "ERR_ENTRADA_TARDIA"
+
+
+class TradeOutcome(StrEnum):
+    SUCCESS = "success"  # tocó el objetivo antes que el stop
+    FAILURE = "failure"  # tocó el stop primero
+    NEUTRAL = "neutral"  # ninguno en la ventana
+    PENDING = "pending"  # aún no hay velas suficientes
+
+
+class ErrorAttribution(StrEnum):
+    USER = "user"
+    MARKET = "market"
+    NONE = "none"
+
+
+class FeedbackLevel(StrEnum):
+    POSITIVE = "positive"
+    INFO = "info"
+    WARNING = "warning"
+    HISTORICAL_WARNING = "historical_warning"
+
+
+class UserTradeAction(UserOwned):
+    """Operación (o espera) registrada por el usuario."""
+
+    symbol: str
+    timeframe: Timeframe
+    decision: TradeDecision
+    executed_at: AwareDatetime
+    price: float | None = Field(default=None, gt=0, description="Obligatorio salvo en WAIT.")
+    alert_id: uuid.UUID | None = Field(default=None, description="Alerta a la que responde (informativo).")
+
+    @model_validator(mode="after")
+    def _check_price(self) -> Self:
+        if self.decision != TradeDecision.WAIT and self.price is None:
+            raise ValueError("Una compra o venta necesita precio.")
+        return self
+
+
+class TradeEvaluation(UserOwned):
+    """Evaluación de una operación frente a la teoría de velas."""
+
+    action_id: uuid.UUID
+    symbol: str
+    timeframe: Timeframe
+    decision: TradeDecision
+    pattern: PatternDetection | None = None
+    alert_id: uuid.UUID | None = None
+    rules_met: list[str] = Field(default_factory=list)
+    rules_unmet: list[str] = Field(default_factory=list)
+    expected_decision: TradeDecision
+    candles_after_confirmation: int | None = None
+    error_code: TradeErrorCode | None = None
+    error_magnitude: float = Field(ge=0, le=1)
+    outcome: TradeOutcome | None = None
+    attribution: ErrorAttribution
+    anomalous_volatility: bool = False
+    missed_opportunity: bool = False
+    corrected: bool = False
+
+
+class EvaluationCorrection(UserOwned):
+    """Corrección del usuario a una evaluación: su versión prevalece."""
+
+    action_id: uuid.UUID
+    remove_error: bool = Field(default=False, description="«No fue mi error».")
+    error_code: TradeErrorCode | None = None
+    outcome: TradeOutcome | None = None
+    comment: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _check_change(self) -> Self:
+        if self.remove_error and self.error_code is not None:
+            raise ValueError("No se puede quitar el error y reasignarlo a la vez.")
+        if not self.remove_error and self.error_code is None and self.outcome is None:
+            raise ValueError("La corrección debe cambiar algo.")
+        return self
+
+
+class TradingNote(UserOwned):
+    """Nota propia del usuario sobre un error; JomAI la cita cuando se repite."""
+
+    error_code: TradeErrorCode
+    text: str = Field(min_length=1, max_length=280)
+
+
+class RecurrentError(JomModel):
+    code: TradeErrorCode
+    frequency: int = Field(ge=1, description="En las últimas 20 operaciones.")
+    is_recurrent: bool
+
+
+class TraderProfile(JomModel):
+    user_id: uuid.UUID
+    precision_index: Score
+    learning_factor: float = Field(ge=0.1, le=0.3)
+    trades_evaluated: int = Field(ge=0)
+    errors: list[RecurrentError] = Field(default_factory=list)
+    volume_ratio_min: float = Field(gt=0)
+    min_confidence: float = Field(ge=0, le=1)
+
+
+class CoachFeedback(JomModel):
+    action_id: uuid.UUID
+    level: FeedbackLevel
+    message: str
+    user_note: TradingNote | None = None
+    next_signal_adjustment: str | None = None
+
+
+class CoachReport(JomModel):
+    evaluations: list[TradeEvaluation] = Field(default_factory=list)
+    profile: TraderProfile
+    feedback: list[CoachFeedback] = Field(default_factory=list)

@@ -22,6 +22,7 @@ from jomai.core.models import (
     Channel,
     Contact,
     DailyDeviceActivity,
+    EvaluationCorrection,
     EventType,
     GroceryCategory,
     IncomingMessage,
@@ -33,10 +34,14 @@ from jomai.core.models import (
     Task,
     TaskCategory,
     TimeRange,
+    TradeDecision,
+    TradeErrorCode,
+    TradingNote,
     Timeframe,
     Transaction,
     Unit,
     User,
+    UserTradeAction,
     WeeklyMenu,
 )
 
@@ -354,6 +359,85 @@ def make_candle_scenarios() -> dict[str, list[Candle]]:
     scenarios["hammer_engulfing"] = he.confirm(0.02).candles
 
     return scenarios
+
+
+# --- Coach de trading (Motor 4, 5b) -------------------------------------------
+
+_COACH_START = datetime(2026, 8, 1, tzinfo=UTC)
+
+COACH_INDEX = {
+    # A: martillo 28, confirmación 29, subida → entrada correcta con éxito en 30
+    "a_hammer": 28, "a_confirm": 29,
+    # B: martillo 47, confirmación 48; la vela 49 es muy amplia y luego cae → error del mercado
+    "b_hammer": 47, "b_confirm": 48,
+    # C: martillo 67, confirmación 68, subida → sin confirmación, contra el patrón, espera, tardía
+    "c_hammer": 67, "c_confirm": 68,
+    # D: martillo débil 85 (sin volumen), confirmación 86 → patrón débil en 87
+    "d_hammer": 85, "d_confirm": 86,
+    # E: subida sin patrones 89–96 → sin patrón en 95 y 96
+    # F: martillo 109, confirmación 110 → tercera entrada sin confirmación en 109
+    "f_hammer": 109, "f_confirm": 110,
+}
+
+
+def make_coach_candles() -> list[Candle]:
+    """Serie BTC D1 de 114 velas (desde 2026-08-01) para el coach. Índices clave en ``COACH_INDEX``."""
+    s = _Series()
+    s.trend(28, -0.01).hammer().confirm(0.02).trend(5, 0.02)                    # A: 0–34
+    s.trend(12, -0.015).hammer().confirm(0.02)                                  # B: 35–48
+    o = s.price
+    s.add(o, o * 1.01 * 1.08, o * 0.92, o * 1.01)                               # 49: vela muy amplia
+    s.trend(1, -0.08).trend(4, 0.0)                                             # 50–54: cae bajo el stop
+    s.trend(12, -0.015).hammer().confirm(0.02).trend(4, 0.02)                   # C: 55–72
+    s.trend(12, -0.015).hammer(volume=1_000, body=0.002, lower=0.005).confirm(  # D: 73–86
+        0.005, volume=1_000)
+    s.trend(2, 0.005)                                                           # 87–88
+    s.trend(8, 0.01)                                                            # E: 89–96
+    s.trend(12, -0.015).hammer().confirm(0.02).trend(3, 0.02)                   # F: 97–113
+    return [c.model_copy(update={"open_time": _COACH_START + timedelta(days=i)})
+            for i, c in enumerate(s.candles)]
+
+
+def make_trading_history(
+    user: User, candles: list[Candle],
+) -> tuple[list[UserTradeAction], list[EvaluationCorrection], list[TradingNote]]:
+    """Operaciones simuladas sobre ``make_coach_candles()`` que cubren todo el catálogo de errores,
+    una corrección y una nota del usuario."""
+
+    def act(i: int, decision: TradeDecision) -> UserTradeAction:
+        return UserTradeAction(
+            user_id=user.id, symbol=candles[i].symbol, timeframe=candles[i].timeframe,
+            decision=decision, executed_at=candles[i].open_time + timedelta(hours=12),
+            price=None if decision == TradeDecision.WAIT else candles[i].close)
+
+    buy, sell, wait = TradeDecision.BUY, TradeDecision.SELL, TradeDecision.WAIT
+    actions = [
+        act(30, buy),    # A: correcta → éxito
+        act(49, buy),    # B: correcta → stop por ruido, volatilidad anómala (mercado)
+        act(67, buy),    # C: ERR_SIN_CONFIRMACION (1.ª)
+        act(68, buy),    # C: ERR_SIN_CONFIRMACION (2.ª)
+        act(69, wait),   # C: espera ante alerta que funciona → oportunidad perdida
+        act(69, sell),   # C: ERR_CONTRA_PATRON
+        act(72, buy),    # C: ERR_ENTRADA_TARDIA
+        act(87, buy),    # D: ERR_PATRON_DEBIL
+        act(95, buy),    # E: ERR_SIN_PATRON
+        act(96, buy),    # E: sin patrón, pero el usuario lo corrige («fue una noticia»)
+        act(109, buy),   # F: ERR_SIN_CONFIRMACION (3.ª) → aviso histórico
+        act(111, buy),   # F: correcta
+    ]
+    corrections = [EvaluationCorrection(
+        user_id=user.id, action_id=actions[9].id, remove_error=True,
+        comment="Entré por una noticia del mercado, no por impulso.",
+        created_at=local(2026, 11, 7, 9), updated_at=local(2026, 11, 7, 9))]
+    notes = [
+        TradingNote(user_id=user.id, error_code=TradeErrorCode.NO_CONFIRMATION,
+                    text="Esperar a que cierre la vela verde de confirmación.",
+                    created_at=local(2026, 10, 10, 20), updated_at=local(2026, 10, 10, 20)),
+        TradingNote(user_id=user.id, error_code=TradeErrorCode.NO_CONFIRMATION,
+                    text="No entrar antes del cierre: ya me pasó varias veces.",
+                    created_at=local(2026, 10, 18, 21), updated_at=local(2026, 10, 18, 21)),
+    ]
+    return actions, corrections, notes
 
 def make_btc() -> Asset:
     return Asset(symbol="BTC", asset_class=AssetClass.CRYPTO, quote_currency="USDT", exchange="BINANCE")

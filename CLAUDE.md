@@ -21,7 +21,7 @@ backend)**: todo se prueba con datos simulados antes de construir interfaces.
 | 2 | Motor 1 — Vida diaria: priorización ponderada de tareas (urgencia, impacto, fecha límite, energía), agenda sin solapamientos, menú semanal → lista de compras consolidada | ✅ Aprobado |
 | 3 | Motor 2 — Sueño y desconexión: rendimiento de sueño con telemetría del dispositivo + zona horaria; ajuste automático de bloqueo de apps ante déficit | ✅ Aprobado |
 | 4 | Motor 3 — Finanzas: clasificador multimoneda (fijo/variable/recurrente/extraordinario) + reportes en la app (Ejecutivo / Detallado / Comparativo) | ✅ Aprobado |
-| 5 | Motor 4 — Velas OHLCV: 5a señales y alertas (Martillo, Envolventes, Doji, Estrellas + RSI y medias móviles, vela de confirmación, pocos falsos positivos) · 5b coach (resultado por ATR, error usuario/mercado, perfil, correcciones y notas del usuario) | 🔍 5a en revisión (PR) · 5b ⏳ |
+| 5 | Motor 4 — Velas OHLCV: 5a señales y alertas (Martillo, Envolventes, Doji, Estrellas + RSI y medias móviles, vela de confirmación, pocos falsos positivos) · 5b coach (resultado por ATR, error usuario/mercado, perfil, correcciones y notas del usuario) | 5a ✅ Aprobado · 5b 🔍 En revisión (PR) |
 | 6 | Motor 5 — Email/WhatsApp: filtro de prioridad/spam + borradores para aprobación | ⏳ |
 | 7 | Orquestador Central: reglas transversales sobre las señales de los motores | ⏳ |
 
